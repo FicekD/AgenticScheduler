@@ -60,6 +60,7 @@ export const codex: AgentAdapter = {
           const item = obj.item ?? {}
           if (item.type === 'agent_message') {
             if (obj.type === 'item.completed' && item.text?.trim()) {
+              run.summary = item.text.trim().slice(-4000)
               emit('assistant', item.text.trim())
             }
             break

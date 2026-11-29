@@ -29,7 +29,8 @@ function defaults(): Config {
     ],
     promptTemplate: DEFAULT_PROMPT_TEMPLATE,
     uiScale: 100,
-    theme: 'teal'
+    theme: 'teal',
+    apiPort: 7317
   }
 }
 

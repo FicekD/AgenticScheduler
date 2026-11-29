@@ -29,13 +29,15 @@ const TABS: { id: Tab; label: string; icon: JSX.Element }[] = [
 
 export default function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>('dashboard')
-  const { refreshAll, refreshRuns, pushLog, pushAppLog, config } = useStore()
+  const { refreshAll, refreshRuns, refreshCampaign, pushLog, pushAppLog, config } = useStore()
 
   useEffect(() => {
     void refreshAll()
     const offEvent = window.api.onRunEvent(pushLog)
     const offChanged = window.api.onRunsChanged(() => void refreshRuns())
     const offLog = window.api.onLogEntry(pushAppLog)
+    const offCampaign = window.api.onCampaignChanged(() => void refreshCampaign())
+    const offConfig = window.api.onConfigChanged(() => void refreshAll())
     const tick = setInterval(() => void refreshRuns(), 30_000)
 
     // A crash in the UI is exactly what the Logs tab exists for.
@@ -50,11 +52,13 @@ export default function App(): JSX.Element {
       offEvent()
       offChanged()
       offLog()
+      offCampaign()
+      offConfig()
       clearInterval(tick)
       window.removeEventListener('error', onError)
       window.removeEventListener('unhandledrejection', onRejection)
     }
-  }, [refreshAll, refreshRuns, pushLog, pushAppLog])
+  }, [refreshAll, refreshRuns, refreshCampaign, pushLog, pushAppLog])
 
   useEffect(() => {
     if (config?.uiScale) window.api.setUiScale(config.uiScale)

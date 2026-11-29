@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Play, Square, Clock, Zap } from 'lucide-react'
 import { useStore } from '../store'
 import { Card, StatusBadge, cx, fmtTime, fmtDuration, fmtCountdown } from './common'
+import Continuous from './Continuous'
 
 const KIND_COLOR: Record<string, string> = {
   status: 'acc-text',
@@ -73,6 +74,8 @@ export default function Dashboard(): JSX.Element {
           </Card>
         ))}
       </div>
+
+      <Continuous />
 
       <div className="grid min-h-0 flex-1 grid-cols-5 gap-4">
         <Card className="col-span-3 flex min-h-0 flex-col">

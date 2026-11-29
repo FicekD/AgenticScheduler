@@ -1,4 +1,4 @@
-import type { AgentInfo, Config, LogEntry, LogLevel, ReportFile, Run, RunEvent } from './types'
+import type { AgentInfo, Campaign, Config, LogEntry, LogLevel, ReportFile, Run, RunEvent } from './types'
 
 export interface SlotNext {
   id: string
@@ -21,6 +21,12 @@ export interface Api {
   nextTimes(): Promise<SlotNext[]>
   runNow(label?: string): Promise<{ ok: boolean; run?: Run; error?: string }>
   cancelRun(runId: string): Promise<boolean>
+
+  getCampaign(): Promise<Campaign | null>
+  startCampaign(until: number): Promise<Campaign>
+  stopCampaign(): Promise<Campaign | null>
+  onCampaignChanged(cb: () => void): () => void
+  onConfigChanged(cb: () => void): () => void
 
   listReports(): Promise<ReportFile[]>
   readReport(path: string): Promise<string>

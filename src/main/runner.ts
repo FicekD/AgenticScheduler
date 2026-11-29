@@ -4,12 +4,21 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { BrowserWindow, Notification } from 'electron'
 import type { Config, Run, RunEvent, RunEventKind, RunStatus } from '../shared/types'
-import { addRun, updateRun } from './store'
+import { addRun, getRun, updateRun } from './store'
 import { ensureAgenticIgnored } from './repo'
 import { adapterFor, resolveBin, shellQuote } from './agents'
 import { errText, log } from './log'
 
 const active = new Map<string, ChildProcess>()
+const finishListeners: Array<(run: Run) => void> = []
+
+export function onRunFinished(cb: (run: Run) => void): void {
+  finishListeners.push(cb)
+}
+
+export function activeRunId(): string | null {
+  return active.keys().next().value ?? null
+}
 
 export function isBusy(): boolean {
   return active.size > 0
@@ -62,7 +71,9 @@ export function runOrchestrator(cfg: Config, label: string, slotId: string | nul
     newReports: [],
     costUsd: null,
     numTurns: null,
-    error: null
+    error: null,
+    summary: null,
+    rateLimit: null
   }
   addRun(run)
   win?.webContents.send('runs:changed')
@@ -124,10 +135,12 @@ export function runOrchestrator(cfg: Config, label: string, slotId: string | nul
 
     const after = reportSet(cfg)
     const created = [...after].filter((f) => !before.has(f))
-    const limitHit = /usage limit|rate limit|limit reached|resets? at/i.test(failText)
+    const limitHit =
+      run.rateLimit?.status === 'rejected' ||
+      /usage limit|rate limit|limit reached|hit your limit|resets? (at )?\d/i.test(failText)
 
     let status: RunStatus
-    if (run.status === 'cancelled') {
+    if (getRun(run.id)?.status === 'cancelled') {
       status = 'cancelled'
     } else if (created.length > 0) {
       status = 'completed'
@@ -148,7 +161,9 @@ export function runOrchestrator(cfg: Config, label: string, slotId: string | nul
       newReports: created,
       costUsd: run.costUsd,
       numTurns: run.numTurns,
-      error: status === 'error' ? failText.trim().slice(-400) || null : null
+      error: status === 'error' ? failText.trim().slice(-400) || null : null,
+      summary: run.summary,
+      rateLimit: run.rateLimit
     })
 
     const secs = Math.round((Date.now() - run.startedAt) / 1000)
@@ -161,7 +176,15 @@ export function runOrchestrator(cfg: Config, label: string, slotId: string | nul
     emit(win, run.id, 'status', `finished: ${status} (exit ${code ?? '?'})`)
     win?.webContents.send('runs:changed')
     notify(status, label, created)
-    void updated
+    if (updated) {
+      for (const cb of finishListeners) {
+        try {
+          cb(updated)
+        } catch (err) {
+          log.error('runner', 'a run-finished listener failed', errText(err))
+        }
+      }
+    }
   }
 
   child.on('close', (code) => finalize(code))

@@ -45,6 +45,27 @@ export interface Config {
   promptTemplate: string
   uiScale: number // 75 | 100 | 125
   theme: string // accent theme key: teal | red | amber | violet | slate | green
+  apiPort: number // local HTTP API on 127.0.0.1, 0 turns it off
+}
+
+// What Claude Code last reported about the subscription's usage windows.
+export interface RateLimit {
+  status: string // allowed | allowed_warning | rejected
+  type: string | null // five_hour | seven_day | ...
+  resetsAt: number | null // epoch ms
+  fiveHour: number | null // utilization 0..1
+  sevenDay: number | null
+}
+
+// Back-to-back runs until a deadline, pausing over usage limits.
+export interface Campaign {
+  active: boolean
+  startedAt: number
+  until: number // epoch ms, no run starts after this
+  nextAt: number | null // when the next run is due
+  failures: number // consecutive runs that errored or gave up quickly
+  runs: number
+  stopReason: string | null
 }
 
 export interface Run {
@@ -61,6 +82,8 @@ export interface Run {
   costUsd: number | null
   numTurns: number | null
   error: string | null
+  summary?: string | null // the agent's final message
+  rateLimit?: RateLimit | null
 }
 
 export type RunEventKind =

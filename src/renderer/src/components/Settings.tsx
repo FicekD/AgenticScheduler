@@ -72,11 +72,13 @@ export default function Settings(): JSX.Element {
   const info = agents?.find((a) => a.kind === draft.agent) ?? null
   const models = info?.models ?? []
   // A model the CLI no longer advertises (or a hand-edited config) must still show as selected.
+  // Claude Code takes the same effort levels for every model, so a custom id inherits them.
+  const customEfforts = draft.agent === 'claude' ? (models[0]?.efforts ?? []) : []
   const options = models.some((m) => m.id === draft.model)
     ? models
-    : [{ id: draft.model, label: `${draft.model} (custom)`, efforts: [], defaultEffort: null }, ...models]
-  const efforts = models.find((m) => m.id === draft.model)?.efforts ?? []
-  const defaultEffort = models.find((m) => m.id === draft.model)?.defaultEffort
+    : [{ id: draft.model, label: `${draft.model} (custom)`, efforts: customEfforts, defaultEffort: null }, ...models]
+  const efforts = options.find((m) => m.id === draft.model)?.efforts ?? []
+  const defaultEffort = options.find((m) => m.id === draft.model)?.defaultEffort
 
   // Each agent has its own models and effort levels, carrying the old ones over is nonsense.
   const setAgent = (kind: AgentKind): void => {

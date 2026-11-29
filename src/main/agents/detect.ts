@@ -95,9 +95,9 @@ async function detectClaude(cfg: Config): Promise<AgentInfo> {
       note: `Could not run "${bin}". Install Claude Code or set the CLI path.`
     }
   }
-  // "--effort <level>  Effort level for the current session (low, medium, high, max)"
+  // "--effort <level>  Effort level for the current session\n   (low, medium, high, xhigh, max)"
   const help = await cli(bin, ['--help'])
-  const match = help?.match(/--effort <level>[^(\n]*\(([^)]+)\)/)
+  const match = help?.match(/--effort <level>[^(]*?\(([^)]+)\)/)
   const efforts = match ? match[1].split(',').map((s) => s.trim()).filter(Boolean) : []
 
   return {

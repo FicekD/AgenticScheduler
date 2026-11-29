@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type { Api, SlotNext } from '../shared/api'
 import type {
   AgentInfo,
+  Campaign,
   Config,
   LogEntry,
   LogLevel,
@@ -21,6 +22,19 @@ const api: Api = {
   runNow: (label?: string): Promise<{ ok: boolean; run?: Run; error?: string }> =>
     ipcRenderer.invoke('runs:runNow', label),
   cancelRun: (runId: string): Promise<boolean> => ipcRenderer.invoke('runs:cancel', runId),
+  getCampaign: (): Promise<Campaign | null> => ipcRenderer.invoke('campaign:get'),
+  startCampaign: (until: number): Promise<Campaign> => ipcRenderer.invoke('campaign:start', until),
+  stopCampaign: (): Promise<Campaign | null> => ipcRenderer.invoke('campaign:stop'),
+  onCampaignChanged: (cb: () => void): (() => void) => {
+    const h = (): void => cb()
+    ipcRenderer.on('campaign:changed', h)
+    return () => ipcRenderer.removeListener('campaign:changed', h)
+  },
+  onConfigChanged: (cb: () => void): (() => void) => {
+    const h = (): void => cb()
+    ipcRenderer.on('config:changed', h)
+    return () => ipcRenderer.removeListener('config:changed', h)
+  },
   listReports: (): Promise<ReportFile[]> => ipcRenderer.invoke('reports:list'),
   readReport: (path: string): Promise<string> => ipcRenderer.invoke('reports:read', path),
   setUiScale: (percent: number): void => webFrame.setZoomFactor(percent / 100),

@@ -3,8 +3,10 @@ import { join, dirname } from 'path'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'fs'
 import type { Config, LogLevel, ReportFile } from '../shared/types'
 import { loadConfig, saveConfig } from './config'
-import { listRuns } from './store'
+import { listRuns, updateRun } from './store'
 import { runOrchestrator, cancelRun, isBusy } from './runner'
+import { getCampaign, initCampaign, startCampaign, stopCampaign } from './campaign'
+import { startApi } from './api'
 import { applySchedule, nextRunFor } from './scheduler'
 import { loadWindowState, trackWindowState } from './windowState'
 import { ensureAgenticIgnored } from './repo'
@@ -97,6 +99,14 @@ function createTray(): void {
   tray.on('double-click', () => (win ? win.show() : createWindow()))
 }
 
+function applyConfig(next: Config): Config {
+  config = saveConfig(next)
+  ensureAgenticIgnored(config.repoPath)
+  applySchedule(() => config)
+  win?.webContents.send('config:changed')
+  return config
+}
+
 function listReports(): ReportFile[] {
   const dir = join(config.repoPath || '', config.reportsDir)
   if (!config.repoPath || !existsSync(dir)) return []
@@ -153,12 +163,10 @@ function registerIpc(): void {
 
   ipcMain.handle('agents:detect', (_e, force?: boolean) => detectAgents(config, force ?? false))
   ipcMain.handle('config:get', () => config)
-  ipcMain.handle('config:save', (_e, next: Config) => {
-    config = saveConfig(next)
-    ensureAgenticIgnored(config.repoPath)
-    applySchedule(() => config)
-    return config
-  })
+  ipcMain.handle('config:save', (_e, next: Config) => applyConfig(next))
+  ipcMain.handle('campaign:get', () => getCampaign())
+  ipcMain.handle('campaign:start', (_e, until: number) => startCampaign(until))
+  ipcMain.handle('campaign:stop', () => stopCampaign('stopped from the app'))
   ipcMain.handle('config:pickRepo', async () => {
     const res = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] })
     if (res.canceled) return null
@@ -197,10 +205,19 @@ app.whenReady().then(() => {
   log.info('app', `Agentic Scheduler ${app.getVersion()} starting`, `Electron ${process.versions.electron}, logs at ${logFilePath()}`)
   config = loadConfig()
   ensureAgenticIgnored(config.repoPath)
+  // A run still marked as running belonged to a process that died with the previous app.
+  for (const r of listRuns().filter((r) => r.status === 'running')) {
+    updateRun(r.id, { status: 'incomplete', endedAt: Date.now(), error: 'the app closed during this run' })
+  }
   registerIpc()
   createWindow()
   createTray()
   applySchedule(() => config)
+  initCampaign(() => config)
+  startApi(config.apiPort, {
+    getConfig: () => config,
+    updateConfig: (patch) => applyConfig({ ...config, ...patch })
+  })
   void detectAgents(config)
 
   app.on('activate', () => {

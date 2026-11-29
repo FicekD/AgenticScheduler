@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Config, LogEntry, LogLevel, Run, RunEvent, ReportFile } from '@shared/types'
+import type { Campaign, Config, LogEntry, LogLevel, Run, RunEvent, ReportFile } from '@shared/types'
 import type { SlotNext } from '@shared/api'
 
 export interface LogLine {
@@ -10,6 +10,7 @@ export interface LogLine {
 
 interface AppState {
   config: Config | null
+  campaign: Campaign | null
   runs: Run[]
   nextTimes: SlotNext[]
   reports: ReportFile[]
@@ -20,6 +21,7 @@ interface AppState {
   refreshAll: () => Promise<void>
   refreshRuns: () => Promise<void>
   refreshReports: () => Promise<void>
+  refreshCampaign: () => Promise<void>
   saveConfig: (cfg: Config) => Promise<void>
   runNow: () => Promise<string | null>
   pushLog: (ev: RunEvent) => void
@@ -31,6 +33,7 @@ interface AppState {
 
 export const useStore = create<AppState>((set, get) => ({
   config: null,
+  campaign: null,
   runs: [],
   nextTimes: [],
   reports: [],
@@ -40,15 +43,16 @@ export const useStore = create<AppState>((set, get) => ({
   activeRunId: null,
 
   refreshAll: async () => {
-    const [config, runs, nextTimes, reports, appLogs] = await Promise.all([
+    const [config, campaign, runs, nextTimes, reports, appLogs] = await Promise.all([
       window.api.getConfig(),
+      window.api.getCampaign(),
       window.api.listRuns(),
       window.api.nextTimes(),
       window.api.listReports(),
       window.api.listLogs()
     ])
     const active = runs.find((r) => r.status === 'running')?.id ?? null
-    set({ config, runs, nextTimes, reports, appLogs, activeRunId: active })
+    set({ config, campaign, runs, nextTimes, reports, appLogs, activeRunId: active })
   },
 
   refreshRuns: async () => {
@@ -60,6 +64,10 @@ export const useStore = create<AppState>((set, get) => ({
 
   refreshReports: async () => {
     set({ reports: await window.api.listReports() })
+  },
+
+  refreshCampaign: async () => {
+    set({ campaign: await window.api.getCampaign() })
   },
 
   saveConfig: async (cfg) => {
