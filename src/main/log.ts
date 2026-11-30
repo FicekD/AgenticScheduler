@@ -1,7 +1,8 @@
-import { app, BrowserWindow } from 'electron'
+import { app } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import type { LogEntry, LogLevel } from '../shared/types'
+import { sendToUi } from './ui'
 
 const MAX_ENTRIES = 2000
 const RETAIN_DAYS = 14
@@ -63,7 +64,7 @@ function record(level: LogLevel, scope: string, message: string, detail?: string
   } catch {
     /* logging must never throw into the caller */
   }
-  BrowserWindow.getAllWindows()[0]?.webContents.send('log:entry', entry)
+  sendToUi('log:entry', entry)
 }
 
 export const log = {

@@ -1,11 +1,17 @@
-import type { AgentInfo, Campaign, Config, LogEntry, LogLevel, ReportFile, Run, RunEvent } from './types'
-
-export interface SlotNext {
-  id: string
-  time: string
-  enabled: boolean
-  next: number | null
-}
+import type {
+  AgentInfo,
+  Campaign,
+  Config,
+  LogEntry,
+  LogLevel,
+  McpInfo,
+  PlannerState,
+  PreflightResult,
+  ReportFile,
+  UsageSnapshot,
+  Run,
+  RunEvent
+} from './types'
 
 // The contract between the preload bridge and the renderer. Preload implements it, the renderer
 // sees it as window.api. It lives in shared so neither side has to import the other's source.
@@ -18,7 +24,6 @@ export interface Api {
   setUiScale(percent: number): void
 
   listRuns(): Promise<Run[]>
-  nextTimes(): Promise<SlotNext[]>
   runNow(label?: string): Promise<{ ok: boolean; run?: Run; error?: string }>
   cancelRun(runId: string): Promise<boolean>
 
@@ -27,6 +32,20 @@ export interface Api {
   stopCampaign(): Promise<Campaign | null>
   onCampaignChanged(cb: () => void): () => void
   onConfigChanged(cb: () => void): () => void
+
+  lastPreflight(): Promise<{ result: PreflightResult | null; reportsDir: string }>
+  runPreflight(): Promise<PreflightResult>
+  mcpInfo(): Promise<McpInfo>
+  getUsage(): Promise<UsageSnapshot | null>
+  refreshUsage(): Promise<UsageSnapshot | null>
+  onUsageChanged(cb: (usage: UsageSnapshot) => void): () => void
+
+  getPlanner(): Promise<PlannerState>
+  sendToPlanner(text: string): Promise<PlannerState>
+  approvePlan(plan: string): Promise<PlannerState>
+  cancelPlanner(): Promise<void>
+  resetPlanner(): Promise<PlannerState>
+  onPlannerChanged(cb: (state: PlannerState) => void): () => void
 
   listReports(): Promise<ReportFile[]>
   readReport(path: string): Promise<string>

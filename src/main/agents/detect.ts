@@ -49,33 +49,46 @@ async function cli(bin: string, args: string[]): Promise<string | null> {
 }
 
 const CLAUDE_ALIASES: Array<[string, string]> = [
-  ['opus', 'Opus'],
-  ['sonnet', 'Sonnet'],
-  ['haiku', 'Haiku']
+  ['opus', 'Opus (latest)'],
+  ['sonnet', 'Sonnet (latest)'],
+  ['haiku', 'Haiku (latest)']
 ]
 
-// Claude Code has no "list models" command: the aliases always work, and the account's extra
-// entitlements (e.g. Fable) are cached by the CLI itself in ~/.claude.json.
+// "claude-opus-5-5" -> "Opus 5.5", "claude-haiku-4-5-20251001" -> "Haiku 4.5"
+function claudeLabel(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/.exec(id)
+  if (!m) return id
+  return `${m[1].charAt(0).toUpperCase()}${m[1].slice(1)} ${m[2].replace('-', '.')}`
+}
+
+function claudeVersion(id: string): number {
+  const m = /-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
+  return m ? Number(m[1]) * 100 + Number(m[2] ?? 0) : 0
+}
+
+// Claude Code has no "list models" command. The aliases always resolve to the newest model of
+// their family; the CLI itself caches the account's extra entitlements (e.g. Fable) and the price
+// list of every current model in ~/.claude.json, which is where newly released models show up.
 function claudeModels(efforts: string[]): AgentModel[] {
-  const models: AgentModel[] = CLAUDE_ALIASES.map(([id, label]) => ({
+  const model = (id: string, label: string, description: string | null = null): AgentModel => ({
     id,
     label,
-    description: null,
+    description,
     efforts,
     defaultEffort: null
-  }))
+  })
+  const models = CLAUDE_ALIASES.map(([id, label]) => model(id, label))
   try {
     const cache = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf-8'))
     for (const extra of cache.additionalModelOptionsCache ?? []) {
-      if (!extra?.value || models.some((m) => m.id === extra.value)) continue
-      models.push({
-        id: extra.value,
-        label: extra.label ?? extra.value,
-        description: extra.description ?? null,
-        efforts,
-        defaultEffort: null
-      })
+      if (extra?.value && !models.some((m) => m.id === extra.value)) {
+        models.push(model(extra.value, extra.label ?? extra.value, extra.description ?? null))
+      }
     }
+    const known = Object.keys(cache.additionalModelCostsCache ?? {})
+      .filter((id) => id.startsWith('claude-') && !models.some((m) => m.id === id))
+      .sort((a, b) => claudeVersion(b) - claudeVersion(a) || a.localeCompare(b))
+    for (const id of known) models.push(model(id, claudeLabel(id)))
   } catch {
     /* no cache yet, the aliases are enough */
   }

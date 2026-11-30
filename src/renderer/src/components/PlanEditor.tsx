@@ -37,7 +37,7 @@ export default function PlanEditor(): JSX.Element {
 
   if (!config?.repoPath) {
     return (
-      <div className="p-6 text-sm text-zinc-500">
+      <div className="text-sm text-zinc-500">
         Choose a repository over in <span className="text-zinc-300">Settings</span> first, and then
         you can write its plan here.
       </div>
@@ -45,10 +45,9 @@ export default function PlanEditor(): JSX.Element {
   }
 
   return (
-    <div className="flex h-full flex-col gap-4 p-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-white">Plan</h1>
           <p className="text-sm text-zinc-400">
             Write the work out as numbered points, top to bottom. Each run picks up the first point
             that isn't finished yet. Your plan is saved to{' '}

@@ -20,7 +20,17 @@ export function listRuns(): Run[] {
     return cache
   }
   try {
-    cache = JSON.parse(readFileSync(p, 'utf-8'))
+    const stored: Run[] = JSON.parse(readFileSync(p, 'utf-8'))
+    // Runs recorded before outcomes and commit counting existed.
+    cache = stored.map((r) => ({
+      outcome: null,
+      item: null,
+      commits: null,
+      commitSubjects: [],
+      handoff: null,
+      ...r,
+      changedReports: r.changedReports ?? r.newReports ?? []
+    }))
   } catch (err) {
     log.error('store', 'runs.json is unreadable, starting with an empty history', errText(err))
     cache = []

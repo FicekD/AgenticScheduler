@@ -1,6 +1,5 @@
 import { create } from 'zustand'
-import type { Campaign, Config, LogEntry, LogLevel, Run, RunEvent, ReportFile } from '@shared/types'
-import type { SlotNext } from '@shared/api'
+import type { Campaign, Config, LogEntry, LogLevel, PreflightResult, Run, RunEvent, ReportFile, UsageSnapshot } from '@shared/types'
 
 export interface LogLine {
   ts: number
@@ -11,8 +10,10 @@ export interface LogLine {
 interface AppState {
   config: Config | null
   campaign: Campaign | null
+  preflight: PreflightResult | null
+  usage: UsageSnapshot | null
+  reportsDir: string
   runs: Run[]
-  nextTimes: SlotNext[]
   reports: ReportFile[]
   log: LogLine[]
   appLogs: LogEntry[]
@@ -22,6 +23,8 @@ interface AppState {
   refreshRuns: () => Promise<void>
   refreshReports: () => Promise<void>
   refreshCampaign: () => Promise<void>
+  checkSetup: () => Promise<void>
+  setUsage: (usage: UsageSnapshot | null) => void
   saveConfig: (cfg: Config) => Promise<void>
   runNow: () => Promise<string | null>
   pushLog: (ev: RunEvent) => void
@@ -34,8 +37,10 @@ interface AppState {
 export const useStore = create<AppState>((set, get) => ({
   config: null,
   campaign: null,
+  preflight: null,
+  usage: null,
+  reportsDir: '',
   runs: [],
-  nextTimes: [],
   reports: [],
   log: [],
   appLogs: [],
@@ -43,22 +48,23 @@ export const useStore = create<AppState>((set, get) => ({
   activeRunId: null,
 
   refreshAll: async () => {
-    const [config, campaign, runs, nextTimes, reports, appLogs] = await Promise.all([
+    const [config, campaign, pre, runs, reports, appLogs, usage] = await Promise.all([
       window.api.getConfig(),
       window.api.getCampaign(),
+      window.api.lastPreflight(),
       window.api.listRuns(),
-      window.api.nextTimes(),
       window.api.listReports(),
-      window.api.listLogs()
+      window.api.listLogs(),
+      window.api.getUsage()
     ])
     const active = runs.find((r) => r.status === 'running')?.id ?? null
-    set({ config, campaign, runs, nextTimes, reports, appLogs, activeRunId: active })
+    set({ config, campaign, runs, reports, appLogs, usage, activeRunId: active, preflight: pre.result, reportsDir: pre.reportsDir })
   },
 
   refreshRuns: async () => {
-    const [runs, nextTimes] = await Promise.all([window.api.listRuns(), window.api.nextTimes()])
+    const [runs, pre] = await Promise.all([window.api.listRuns(), window.api.lastPreflight()])
     const active = runs.find((r) => r.status === 'running')?.id ?? null
-    set({ runs, nextTimes, activeRunId: active })
+    set({ runs, activeRunId: active, preflight: pre.result, reportsDir: pre.reportsDir })
     void get().refreshReports()
   },
 
@@ -67,7 +73,15 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   refreshCampaign: async () => {
-    set({ campaign: await window.api.getCampaign() })
+    const [campaign, pre] = await Promise.all([window.api.getCampaign(), window.api.lastPreflight()])
+    set({ campaign, preflight: pre.result, reportsDir: pre.reportsDir })
+  },
+
+  setUsage: (usage) => set({ usage }),
+
+  checkSetup: async () => {
+    const preflight = await window.api.runPreflight()
+    set({ preflight, reportsDir: preflight.reportsDir })
   },
 
   saveConfig: async (cfg) => {

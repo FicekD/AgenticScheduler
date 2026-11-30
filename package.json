@@ -1,21 +1,21 @@
 {
   "name": "agentic-scheduler",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Schedule autonomous Claude Code orchestrator runs against a repo, on your subscription's usage windows.",
   "main": "./out/main/index.js",
   "author": "",
   "license": "MIT",
   "scripts": {
-    "icon": "node scripts/generate-icon.js",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "start": "electron-vite preview",
-    "postinstall": "node scripts/generate-icon.js"
+    "start": "electron-vite preview"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "node-cron": "^3.0.3",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

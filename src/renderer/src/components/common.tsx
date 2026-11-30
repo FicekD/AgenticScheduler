@@ -35,7 +35,10 @@ export function fmtCountdown(ts: number | null): string {
 const STATUS_STYLES: Record<RunStatus, string> = {
   running: 'acc-soft-15 acc-text acc-border',
   completed: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  blocked: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  partial: 'bg-teal-500/15 text-teal-200 border-teal-500/30',
   limit: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  'no-progress': 'bg-orange-500/15 text-orange-300 border-orange-500/30',
   incomplete: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
   error: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
   cancelled: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/30'
@@ -49,7 +52,7 @@ export function StatusBadge({ status }: { status: RunStatus }): JSX.Element {
         STATUS_STYLES[status]
       )}
     >
-      {status}
+      {status.replace('-', ' ')}
     </span>
   )
 }

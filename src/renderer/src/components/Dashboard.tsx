@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
-import { Play, Square, Clock, Zap } from 'lucide-react'
+import { Play, Zap } from 'lucide-react'
 import { useStore } from '../store'
-import { Card, StatusBadge, cx, fmtTime, fmtDuration, fmtCountdown } from './common'
+import { Card, cx } from './common'
 import Continuous from './Continuous'
+import RunItem from './RunItem'
 
 const KIND_COLOR: Record<string, string> = {
   status: 'acc-text',
@@ -14,7 +15,7 @@ const KIND_COLOR: Record<string, string> = {
 }
 
 export default function Dashboard(): JSX.Element {
-  const { runs, nextTimes, log, activeRunId, runNow, clearLog } = useStore()
+  const { runs, log, activeRunId, runNow, clearLog } = useStore()
   const logRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -33,9 +34,7 @@ export default function Dashboard(): JSX.Element {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-white">Dashboard</h1>
-          <p className="text-sm text-zinc-400">
-            Where your orchestrator runs
-          </p>
+          <p className="text-sm text-zinc-400">Runs go back to back until the deadline and wait out usage limits</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -47,32 +46,12 @@ export default function Dashboard(): JSX.Element {
           <button
             onClick={start}
             disabled={!!active}
-            className={cx(
-              'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium',
-              active
-                ? 'cursor-not-allowed bg-zinc-700 text-zinc-400'
-                : 'acc-solid text-white'
-            )}
+            title={active ? 'A run is already going' : 'Start one run now, outside continuous mode'}
+            className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:text-zinc-600 disabled:hover:bg-transparent"
           >
-            {active ? <Square size={16} /> : <Play size={16} />}
-            {active ? 'A run is already going' : 'Start a run now'}
+            <Play size={15} /> Run once
           </button>
         </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-4">
-        {nextTimes.map((s) => (
-          <Card key={s.id} className="p-4">
-            <div className="flex items-center gap-2 text-zinc-400">
-              <Clock size={15} />
-              <span className="text-sm">{s.time}</span>
-              {!s.enabled && <span className="text-xs text-zinc-600">(turned off)</span>}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-white">
-              {s.enabled ? fmtCountdown(s.next) : 'Turned off'}
-            </div>
-          </Card>
-        ))}
       </div>
 
       <Continuous />
@@ -117,26 +96,9 @@ export default function Dashboard(): JSX.Element {
             {runs.length === 0 && (
               <div className="p-4 text-sm text-zinc-600">You haven't run anything yet.</div>
             )}
-            {runs.slice(0, 40).map((r) => {
-              const bits = [`started ${fmtTime(r.startedAt)}`]
-              bits.push(r.endedAt ? `ran for ${fmtDuration(r.startedAt, r.endedAt)}` : 'is still going')
-              if (r.numTurns != null) bits.push(`took ${r.numTurns} turns`)
-              if (r.costUsd != null) bits.push(`cost about $${r.costUsd.toFixed(2)}`)
-              return (
-                <div key={r.id} className="border-b border-white/5 px-4 py-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-white">{r.label}</span>
-                    <StatusBadge status={r.status} />
-                  </div>
-                  <div className="mt-1 text-xs text-zinc-500">It {bits.join(', ')}.</div>
-                  {r.newReports.length > 0 && (
-                    <div className="mt-0.5 text-xs text-emerald-400">
-                      It finished a point and wrote {r.newReports.join(', ')}.
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {runs.slice(0, 40).map((r) => (
+              <RunItem key={r.id} run={r} />
+            ))}
           </div>
         </Card>
       </div>

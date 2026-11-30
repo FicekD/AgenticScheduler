@@ -1,25 +1,65 @@
 import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, shell } from 'electron'
-import { join, dirname } from 'path'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'fs'
-import type { Config, LogLevel, ReportFile } from '../shared/types'
+import { join } from 'path'
+import { readdirSync, statSync, existsSync } from 'fs'
+import type { Config, LogLevel } from '../shared/types'
 import { loadConfig, saveConfig } from './config'
 import { listRuns, updateRun } from './store'
-import { runOrchestrator, cancelRun, isBusy } from './runner'
+import { runOrchestrator, cancelRun, isBusy, onRunFinished, PreflightError } from './runner'
 import { getCampaign, initCampaign, startCampaign, stopCampaign } from './campaign'
-import { startApi } from './api'
-import { applySchedule, nextRunFor } from './scheduler'
+import { lastPreflight, reportsPath, runPreflight } from './preflight'
+import { startMcp, mcpInfo } from './mcp'
+import { listReports, readPlan, readReport, writePlan } from './plan'
+import { approvePlan, cancelPlanner, getPlanner, loadPlanner, resetPlanner, sendToPlanner } from './planner'
+import { applySchedule } from './scheduler'
 import { loadWindowState, trackWindowState } from './windowState'
 import { ensureAgenticIgnored } from './repo'
 import { detectAgents } from './agents'
 import { clearLogs, errText, listLogs, log, logFilePath } from './log'
+import { ICON_PATH } from './ui'
+import { getUsage, refreshUsage, startUsagePolling } from './usage'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let config: Config = null as unknown as Config
+let crashes: number[] = []
 
-const iconPath = join(__dirname, '../../resources/icon.png')
 
-function createWindow(): void {
+declare const __BUILD_TIME__: string
+
+// Running the built app (out/) after editing the source would silently run old code.
+function newestSource(dir: string): number {
+  let newest = 0
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    const st = statSync(full)
+    newest = Math.max(newest, st.isDirectory() ? newestSource(full) : st.mtimeMs)
+  }
+  return newest
+}
+
+function checkBuild(): void {
+  const built = Date.parse(__BUILD_TIME__)
+  log.info('app', `Agentic Scheduler ${app.getVersion()}, built ${new Date(built).toLocaleString()}`, `Electron ${process.versions.electron}, logs at ${logFilePath()}`)
+  const src = join(app.getAppPath(), 'src')
+  if (app.isPackaged || process.env['ELECTRON_RENDERER_URL'] || !existsSync(src)) return
+  const edited = newestSource(src)
+  if (edited > built + 1000) {
+    log.warn('app', `the source changed after this build (${new Date(edited).toLocaleString()}), run "npm run start" to rebuild`)
+  }
+}
+
+function applyLoginItem(): void {
+  // In development the login item has to start electron with the project folder, which then runs out/.
+  const args = app.isPackaged ? ['--hidden'] : [app.getAppPath(), '--hidden']
+  app.setLoginItemSettings({ openAtLogin: config.startAtLogin, path: process.execPath, args })
+}
+
+function showWindow(): void {
+  if (win && !win.isDestroyed()) win.show()
+  else createWindow(true)
+}
+
+function createWindow(visible: boolean): void {
   const state = loadWindowState()
   win = new BrowserWindow({
     width: state.width,
@@ -31,7 +71,7 @@ function createWindow(): void {
     show: false,
     frame: false,
     backgroundColor: '#0e1213',
-    icon: existsSync(iconPath) ? iconPath : undefined,
+    icon: ICON_PATH,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
@@ -41,9 +81,9 @@ function createWindow(): void {
   if (state.isFullScreen) win.setFullScreen(true)
   else if (state.isMaximized) win.maximize()
 
-  win.setOpacity(0.95)
+  win.setOpacity(config.windowOpacity / 100)
   trackWindowState(win)
-  win.on('ready-to-show', () => win?.show())
+  if (visible) win.on('ready-to-show', () => win?.show())
   win.on('maximize', () => win?.webContents.send('window:maximized', true))
   win.on('unmaximize', () => win?.webContents.send('window:maximized', false))
   win.on('close', (e) => {
@@ -54,9 +94,20 @@ function createWindow(): void {
     }
   })
 
-  win.webContents.on('render-process-gone', (_e, details) =>
+  // The runner and campaign live in this process; a dead renderer only costs the window.
+  win.webContents.on('render-process-gone', (_e, details) => {
     log.error('window', `renderer process gone: ${details.reason}`, String(details.exitCode))
-  )
+    const now = Date.now()
+    crashes = [...crashes.filter((t) => now - t < 60_000), now]
+    const visible = !!win?.isVisible()
+    win?.destroy()
+    win = null
+    if (crashes.length > 3) {
+      log.error('window', 'the window crashed repeatedly, it stays closed until opened from the tray')
+      return
+    }
+    createWindow(visible)
+  })
   win.webContents.on('did-fail-load', (_e, code, desc, url) =>
     log.error('window', `failed to load ${url}`, `${desc} (${code})`)
   )
@@ -69,21 +120,17 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  const img = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty()
-  tray = new Tray(img)
+  tray = new Tray(nativeImage.createFromPath(ICON_PATH))
   tray.setToolTip('Agentic Scheduler')
   const menu = Menu.buildFromTemplate([
-    { label: 'Open', click: () => (win ? win.show() : createWindow()) },
+    { label: 'Open', click: showWindow },
     {
       label: 'Run now',
       click: () => {
-        if (!isBusy()) {
-          try {
-            runOrchestrator(config, 'Manual (tray)', null)
-          } catch {
-            /* ignore */
-          }
-        }
+        if (isBusy()) return
+        runOrchestrator(config, 'Manual (tray)', null).catch((err) =>
+          log.warn('app', 'the tray could not start a run', errText(err))
+        )
       }
     },
     { type: 'separator' },
@@ -96,27 +143,29 @@ function createTray(): void {
     }
   ])
   tray.setContextMenu(menu)
-  tray.on('double-click', () => (win ? win.show() : createWindow()))
+  tray.on('double-click', showWindow)
+}
+
+const mcpDeps = {
+  getConfig: (): Config => config,
+  updateConfig: (patch: Partial<Config>): Config => applyConfig({ ...config, ...patch })
 }
 
 function applyConfig(next: Config): Config {
+  if (next.repoPath !== config.repoPath && (isBusy() || getCampaign()?.active)) {
+    throw new Error('The repository can only change while no run is going and continuous mode is stopped.')
+  }
+  const port = config.apiPort
   config = saveConfig(next)
+  if (config.apiPort !== port) startMcp(config.apiPort, mcpDeps)
   ensureAgenticIgnored(config.repoPath)
   applySchedule(() => config)
-  win?.webContents.send('config:changed')
+  applyLoginItem()
+  if (win && !win.isDestroyed()) {
+    win.setOpacity(config.windowOpacity / 100)
+    win.webContents.send('config:changed')
+  }
   return config
-}
-
-function listReports(): ReportFile[] {
-  const dir = join(config.repoPath || '', config.reportsDir)
-  if (!config.repoPath || !existsSync(dir)) return []
-  return readdirSync(dir)
-    .filter((f) => f.toLowerCase().endsWith('.md'))
-    .map((name) => {
-      const full = join(dir, name)
-      return { name, path: full, mtime: statSync(full).mtimeMs }
-    })
-    .sort((a, b) => b.mtime - a.mtime)
 }
 
 function registerIpc(): void {
@@ -138,22 +187,10 @@ function registerIpc(): void {
   ipcMain.on('window:close', () => win?.close())
   ipcMain.handle('window:isMaximized', () => win?.isMaximized() ?? false)
 
-  ipcMain.handle('plan:read', () => {
-    if (!config.repoPath) return ''
-    try {
-      return readFileSync(join(config.repoPath, config.planPath), 'utf-8')
-    } catch (err) {
-      log.debug('plan', 'no plan file yet', errText(err))
-      return ''
-    }
-  })
+  ipcMain.handle('plan:read', () => readPlan(config))
   ipcMain.handle('plan:write', (_e, content: string) => {
-    if (!config.repoPath) return { ok: false, error: 'No repository set.' }
     try {
-      const p = join(config.repoPath, config.planPath)
-      mkdirSync(dirname(p), { recursive: true })
-      writeFileSync(p, content, 'utf-8')
-      log.info('plan', `saved plan (${content.length} chars)`, p)
+      writePlan(config, content)
       return { ok: true }
     } catch (err: any) {
       log.error('plan', 'could not save the plan', errText(err))
@@ -161,12 +198,23 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('planner:get', () => getPlanner())
+  ipcMain.handle('planner:send', (_e, text: string) => sendToPlanner(config, text))
+  ipcMain.handle('planner:approve', (_e, plan: string) => approvePlan(config, plan))
+  ipcMain.handle('planner:cancel', () => cancelPlanner())
+  ipcMain.handle('planner:reset', () => resetPlanner())
+  ipcMain.handle('mcp:info', () => mcpInfo())
+  ipcMain.handle('usage:get', () => getUsage())
+  ipcMain.handle('usage:refresh', () => refreshUsage(config))
+
   ipcMain.handle('agents:detect', (_e, force?: boolean) => detectAgents(config, force ?? false))
   ipcMain.handle('config:get', () => config)
   ipcMain.handle('config:save', (_e, next: Config) => applyConfig(next))
   ipcMain.handle('campaign:get', () => getCampaign())
   ipcMain.handle('campaign:start', (_e, until: number) => startCampaign(until))
-  ipcMain.handle('campaign:stop', () => stopCampaign('stopped from the app'))
+  ipcMain.handle('campaign:stop', () => stopCampaign('stopped from the app', true))
+  ipcMain.handle('preflight:last', () => ({ result: lastPreflight(), reportsDir: reportsPath(config) }))
+  ipcMain.handle('preflight:run', () => runPreflight(config))
   ipcMain.handle('config:pickRepo', async () => {
     const res = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] })
     if (res.canceled) return null
@@ -174,23 +222,22 @@ function registerIpc(): void {
     return res.filePaths[0]
   })
   ipcMain.handle('runs:list', () => listRuns())
-  ipcMain.handle('runs:nextTimes', () =>
-    config.slots.map((s) => ({ id: s.id, time: s.time, enabled: s.enabled, next: nextRunFor(s) }))
-  )
-  ipcMain.handle('runs:runNow', (_e, label?: string) => {
+  ipcMain.handle('runs:runNow', async (_e, label?: string) => {
     if (isBusy()) return { ok: false, error: 'A run is already active.' }
     try {
-      const run = runOrchestrator(config, label || 'Manual', null)
+      const run = await runOrchestrator(config, label || 'Manual', null)
       return { ok: true, run }
     } catch (err: any) {
-      return { ok: false, error: err?.message ?? String(err) }
+      const error = err instanceof PreflightError ? `${err.message}
+${err.result.output}`.trim() : (err?.message ?? String(err))
+      return { ok: false, error }
     }
   })
   ipcMain.handle('runs:cancel', (_e, runId: string) => cancelRun(runId))
-  ipcMain.handle('reports:list', () => listReports())
+  ipcMain.handle('reports:list', () => listReports(config))
   ipcMain.handle('reports:read', (_e, path: string) => {
     try {
-      return readFileSync(path, 'utf-8')
+      return readReport(config, path)
     } catch (err: any) {
       log.warn('reports', `could not read ${path}`, errText(err))
       return `Failed to read report: ${err?.message ?? err}`
@@ -201,8 +248,16 @@ function registerIpc(): void {
 process.on('uncaughtException', (err) => log.error('app', 'uncaught exception', errText(err)))
 process.on('unhandledRejection', (reason) => log.error('app', 'unhandled rejection', errText(reason)))
 
-app.whenReady().then(() => {
-  log.info('app', `Agentic Scheduler ${app.getVersion()} starting`, `Electron ${process.versions.electron}, logs at ${logFilePath()}`)
+if (!app.requestSingleInstanceLock()) {
+  // A second copy would run its own campaign against the same repository.
+  app.quit()
+} else {
+  app.on('second-instance', showWindow)
+  app.whenReady().then(start)
+}
+
+function start(): void {
+  checkBuild()
   config = loadConfig()
   ensureAgenticIgnored(config.repoPath)
   // A run still marked as running belonged to a process that died with the previous app.
@@ -210,20 +265,21 @@ app.whenReady().then(() => {
     updateRun(r.id, { status: 'incomplete', endedAt: Date.now(), error: 'the app closed during this run' })
   }
   registerIpc()
-  createWindow()
+  createWindow(!process.argv.includes('--hidden'))
   createTray()
-  applySchedule(() => config)
+  applyLoginItem()
   initCampaign(() => config)
-  startApi(config.apiPort, {
-    getConfig: () => config,
-    updateConfig: (patch) => applyConfig({ ...config, ...patch })
-  })
+  applySchedule(() => config, true)
+  loadPlanner()
+  startUsagePolling(() => config)
+  onRunFinished(() => void refreshUsage(config))
+  startMcp(config.apiPort, mcpDeps)
   void detectAgents(config)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(true)
   })
-})
+}
 
 app.on('before-quit', () => log.info('app', 'quitting'))
 

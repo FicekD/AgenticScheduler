@@ -1,14 +1,18 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
-import type { Api, SlotNext } from '../shared/api'
+import type { Api } from '../shared/api'
 import type {
   AgentInfo,
   Campaign,
   Config,
   LogEntry,
   LogLevel,
+  McpInfo,
+  PlannerState,
+  PreflightResult,
   Run,
   RunEvent,
-  ReportFile
+  ReportFile,
+  UsageSnapshot
 } from '../shared/types'
 
 const api: Api = {
@@ -18,7 +22,6 @@ const api: Api = {
   saveConfig: (cfg: Config): Promise<Config> => ipcRenderer.invoke('config:save', cfg),
   pickRepo: (): Promise<string | null> => ipcRenderer.invoke('config:pickRepo'),
   listRuns: (): Promise<Run[]> => ipcRenderer.invoke('runs:list'),
-  nextTimes: (): Promise<SlotNext[]> => ipcRenderer.invoke('runs:nextTimes'),
   runNow: (label?: string): Promise<{ ok: boolean; run?: Run; error?: string }> =>
     ipcRenderer.invoke('runs:runNow', label),
   cancelRun: (runId: string): Promise<boolean> => ipcRenderer.invoke('runs:cancel', runId),
@@ -34,6 +37,27 @@ const api: Api = {
     const h = (): void => cb()
     ipcRenderer.on('config:changed', h)
     return () => ipcRenderer.removeListener('config:changed', h)
+  },
+  lastPreflight: (): Promise<{ result: PreflightResult | null; reportsDir: string }> =>
+    ipcRenderer.invoke('preflight:last'),
+  runPreflight: (): Promise<PreflightResult> => ipcRenderer.invoke('preflight:run'),
+  mcpInfo: (): Promise<McpInfo> => ipcRenderer.invoke('mcp:info'),
+  getUsage: (): Promise<UsageSnapshot | null> => ipcRenderer.invoke('usage:get'),
+  refreshUsage: (): Promise<UsageSnapshot | null> => ipcRenderer.invoke('usage:refresh'),
+  onUsageChanged: (cb: (usage: UsageSnapshot) => void): (() => void) => {
+    const h = (_e: unknown, usage: UsageSnapshot): void => cb(usage)
+    ipcRenderer.on('usage:changed', h)
+    return () => ipcRenderer.removeListener('usage:changed', h)
+  },
+  getPlanner: (): Promise<PlannerState> => ipcRenderer.invoke('planner:get'),
+  sendToPlanner: (text: string): Promise<PlannerState> => ipcRenderer.invoke('planner:send', text),
+  approvePlan: (plan: string): Promise<PlannerState> => ipcRenderer.invoke('planner:approve', plan),
+  cancelPlanner: (): Promise<void> => ipcRenderer.invoke('planner:cancel'),
+  resetPlanner: (): Promise<PlannerState> => ipcRenderer.invoke('planner:reset'),
+  onPlannerChanged: (cb: (state: PlannerState) => void): (() => void) => {
+    const h = (_e: unknown, state: PlannerState): void => cb(state)
+    ipcRenderer.on('planner:changed', h)
+    return () => ipcRenderer.removeListener('planner:changed', h)
   },
   listReports: (): Promise<ReportFile[]> => ipcRenderer.invoke('reports:list'),
   readReport: (path: string): Promise<string> => ipcRenderer.invoke('reports:read', path),

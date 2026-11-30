@@ -1,16 +1,41 @@
 import { useState } from 'react'
 import { Infinity as Loop, Square } from 'lucide-react'
+import type { DailyWindow } from '@shared/types'
 import { useStore } from '../store'
-import { Card, fmtTime } from './common'
+import { Card, fmtCountdown, fmtTime } from './common'
+import CampaignStats from './CampaignStats'
+
+const FOREVER = 365 * 86_400_000
+const timeInput = 'rounded-lg border border-white/10 bg-black/30 px-2 py-0.5 text-sm text-white outline-none acc-focus'
 
 function localInput(ts: number): string {
   const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60_000)
   return d.toISOString().slice(0, 16)
 }
 
+function nextMorning(): number {
+  const d = new Date()
+  d.setHours(8, 0, 0, 0)
+  if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1)
+  return d.getTime()
+}
+
+const PRESETS: Array<[string, () => number]> = [
+  ['Until 08:00', nextMorning],
+  ['For 24 hours', () => Date.now() + 86_400_000],
+  ['Until I stop it', () => Date.now() + FOREVER]
+]
+
+export function deadlineText(until: number): string {
+  return until - Date.now() > FOREVER / 2 ? 'until you stop it' : `until ${fmtTime(until)}`
+}
+
 export default function Continuous(): JSX.Element {
-  const { campaign, refreshCampaign } = useStore()
-  const [until, setUntil] = useState(() => localInput(Date.now() + 8 * 3_600_000))
+  const { campaign, config, refreshCampaign, saveConfig } = useStore()
+  // A campaign that was stopped early keeps its deadline on offer, so restarting after a fix is one click.
+  const [until, setUntil] = useState(() =>
+    localInput(campaign && campaign.until > Date.now() ? campaign.until : nextMorning())
+  )
 
   const start = async (): Promise<void> => {
     try {
@@ -26,40 +51,79 @@ export default function Continuous(): JSX.Element {
     void refreshCampaign()
   }
 
-  if (campaign?.active) {
-    const next = campaign.nextAt ? `the next run starts ${fmtTime(campaign.nextAt)}` : 'a run is going'
-    return (
-      <Card className="flex items-center gap-3 px-4 py-3">
-        <Loop size={16} className="acc-text" />
-        <span className="text-sm text-zinc-300">
-          Working back to back until {fmtTime(campaign.until)}, {next}. {campaign.runs} run(s) so far.
-        </span>
-        <button
-          onClick={stop}
-          className="ml-auto flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/5"
-        >
-          <Square size={14} /> Stop
-        </button>
-      </Card>
-    )
+  const daily = config?.daily
+  const setDaily = (patch: Partial<DailyWindow>): void => {
+    if (config && daily) void saveConfig({ ...config, daily: { ...daily, ...patch } })
   }
+  const active = campaign?.active
 
   return (
-    <Card className="flex items-center gap-3 px-4 py-3">
-      <Loop size={16} className="text-zinc-500" />
-      <span className="text-sm text-zinc-400">Keep running back to back until</span>
-      <input
-        type="datetime-local"
-        value={until}
-        onChange={(e) => setUntil(e.target.value)}
-        className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-sm text-white outline-none acc-focus"
-      />
-      {campaign?.stopReason && (
-        <span className="truncate text-xs text-zinc-600">Last stopped because {campaign.stopReason}.</span>
+    <Card className="p-4">
+      <div className="flex items-center gap-3">
+        <Loop size={18} className={active ? 'acc-text' : 'text-zinc-500'} />
+        {active ? (
+          <>
+            <div className="min-w-0">
+              <div className="text-base font-semibold text-white">Working back to back {deadlineText(campaign.until)}</div>
+              <div className="text-sm text-zinc-400">
+                {campaign.nextAt ? `${fmtCountdown(campaign.nextAt)} (${fmtTime(campaign.nextAt)})` : 'A run is going'}
+                {`, ${campaign.runs}${campaign.maxRuns ? ` of ${campaign.maxRuns}` : ''} run(s) so far`}
+                {campaign.failures > 0 && `, ${campaign.failures} without progress in a row`}
+                {campaign.preflightFailures > 0 && `, preflight failed ${campaign.preflightFailures} time(s)`}
+              </div>
+            </div>
+            <button
+              onClick={stop}
+              className="ml-auto flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/5"
+            >
+              <Square size={14} /> Stop
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="text-base font-semibold text-white">Work back to back until</span>
+            <input
+              type="datetime-local"
+              value={until}
+              onChange={(e) => setUntil(e.target.value)}
+              className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-sm text-white outline-none acc-focus"
+            />
+            {PRESETS.map(([label, at]) => (
+              <button
+                key={label}
+                onClick={() => setUntil(localInput(at()))}
+                className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/5"
+              >
+                {label}
+              </button>
+            ))}
+            <button onClick={start} className="acc-solid ml-auto rounded-lg px-4 py-1.5 text-sm font-medium text-white">
+              Start
+            </button>
+          </>
+        )}
+      </div>
+
+      {!active && campaign?.stopReason && (
+        <div className="mt-2 text-sm text-zinc-500">The last campaign stopped because {campaign.stopReason}.</div>
       )}
-      <button onClick={start} className="acc-solid ml-auto rounded-lg px-3 py-1.5 text-sm font-medium text-white">
-        Start
-      </button>
+
+      <CampaignStats />
+
+      {daily && (
+        <label className="mt-3 flex items-center gap-2 text-sm text-zinc-400">
+          <input
+            type="checkbox"
+            checked={daily.enabled}
+            onChange={(e) => setDaily({ enabled: e.target.checked })}
+            className="h-4 w-4 acc-check"
+          />
+          Start on its own every day from
+          <input type="time" value={daily.start} onChange={(e) => e.target.value && setDaily({ start: e.target.value })} className={timeInput} />
+          to
+          <input type="time" value={daily.end} onChange={(e) => e.target.value && setDaily({ end: e.target.value })} className={timeInput} />
+        </label>
+      )}
     </Card>
   )
 }

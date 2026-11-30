@@ -1,6 +1,5 @@
 node_modules/
 out/
 dist/
-resources/icon.png
 *.log
 .DS_Store

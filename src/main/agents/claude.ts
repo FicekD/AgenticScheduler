@@ -5,7 +5,7 @@ export const claude: AgentAdapter = {
 
   bin: (cfg) => cfg.claudePath || 'claude',
 
-  args: (cfg) => {
+  args: (cfg, resumeId) => {
     const args = [
       '-p',
       '--model',
@@ -16,6 +16,7 @@ export const claude: AgentAdapter = {
       'stream-json',
       '--verbose'
     ]
+    if (resumeId) args.push('--resume', resumeId)
     if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort)
     if (cfg.maxBudgetUsd && cfg.maxBudgetUsd > 0) {
       args.push('--max-budget-usd', String(cfg.maxBudgetUsd))
@@ -53,12 +54,20 @@ export const claude: AgentAdapter = {
       case 'rate_limit_event': {
         const info = obj.rate_limit_info ?? {}
         const windows = info.unifiedWindows ?? {}
+        const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null
+        const windowReset = (key: string): number | null => {
+          const t = windows[key]?.resetsAt ?? windows[key]?.resets_at
+          if (typeof t === 'number') return t * 1000
+          return info.rateLimitType === key ? resetsAt : (run.rateLimit?.[key === 'five_hour' ? 'fiveHourResetsAt' : 'sevenDayResetsAt'] ?? null)
+        }
         run.rateLimit = {
           status: info.status ?? 'unknown',
           type: info.rateLimitType ?? null,
-          resetsAt: typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null,
+          resetsAt,
           fiveHour: windows.five_hour?.utilization ?? null,
-          sevenDay: windows.seven_day?.utilization ?? null
+          sevenDay: windows.seven_day?.utilization ?? null,
+          fiveHourResetsAt: windowReset('five_hour'),
+          sevenDayResetsAt: windowReset('seven_day')
         }
         if (info.status === 'rejected') emit('error', `usage limit reached (${info.rateLimitType ?? 'unknown window'})`)
         break

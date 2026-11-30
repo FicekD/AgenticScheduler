@@ -24,9 +24,10 @@ export const codex: AgentAdapter = {
 
   bin: (cfg) => cfg.codexPath || 'codex',
 
-  args: (cfg) => {
+  args: (cfg, resumeId) => {
     const args = [
       'exec',
+      ...(resumeId ? ['resume'] : []),
       '--json',
       '--dangerously-bypass-approvals-and-sandbox',
       '--skip-git-repo-check'
@@ -35,6 +36,7 @@ export const codex: AgentAdapter = {
     // Unquoted values fail TOML parsing and fall back to a raw string literal, which is what we want
     // here and keeps the shell command line free of nested quotes.
     if (cfg.reasoningEffort) args.push('-c', `model_reasoning_effort=${cfg.reasoningEffort}`)
+    if (resumeId) args.push(resumeId)
     args.push('-') // read the prompt from stdin
     return args
   },
