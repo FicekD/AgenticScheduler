@@ -1,6 +1,6 @@
 {
   "name": "agentic-scheduler",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Schedule autonomous Claude Code orchestrator runs against a repo, on your subscription's usage windows.",
   "main": "./out/main/index.js",
   "author": "",

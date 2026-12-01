@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Save, RotateCcw } from 'lucide-react'
 import { useStore } from '../store'
 import { Card } from './common'
@@ -10,26 +10,26 @@ export default function PlanEditor(): JSX.Element {
   const [loaded, setLoaded] = useState('')
   const [saved, setSaved] = useState(false)
 
-  const load = async (): Promise<void> => {
+  const loadedRef = useRef('')
+
+  // Follow the file so a plan written by the planner, an MCP client or an agent shows up here.
+  // Unsaved edits are kept; only the baseline they compare against moves.
+  const sync = async (reset = false): Promise<void> => {
     const content = await window.api.readPlan()
-    setText(content)
+    const prev = loadedRef.current
+    loadedRef.current = content
     setLoaded(content)
-    setSaved(false)
+    setText((t) => (reset || t === prev ? content : t))
   }
 
   useEffect(() => {
-    void load()
+    void sync(true)
+    const timer = setInterval(() => void sync(), 3000)
+    return () => clearInterval(timer)
   }, [config?.repoPath, config?.planPath])
 
   const dirty = text !== loaded
   const locked = !!activeRunId
-
-  // The agent may change the plan file during a run, so follow the file while editing is locked.
-  useEffect(() => {
-    if (!locked || dirty) return
-    const timer = setInterval(() => void load(), 5000)
-    return () => clearInterval(timer)
-  }, [locked, dirty])
 
   const save = async (): Promise<void> => {
     if (locked) return
@@ -38,6 +38,7 @@ export default function PlanEditor(): JSX.Element {
       alert(res.error ?? 'Failed to save plan')
       return
     }
+    loadedRef.current = text
     setLoaded(text)
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
@@ -67,7 +68,7 @@ export default function PlanEditor(): JSX.Element {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => void load()}
+            onClick={() => setText(loaded)}
             disabled={locked || !dirty}
             className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:opacity-40"
           >
