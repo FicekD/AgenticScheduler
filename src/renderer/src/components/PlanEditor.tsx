@@ -5,7 +5,7 @@ import { Card } from './common'
 import Markdown from './Markdown'
 
 export default function PlanEditor(): JSX.Element {
-  const { config, refreshRuns } = useStore()
+  const { config, refreshRuns, activeRunId } = useStore()
   const [text, setText] = useState('')
   const [loaded, setLoaded] = useState('')
   const [saved, setSaved] = useState(false)
@@ -22,8 +22,17 @@ export default function PlanEditor(): JSX.Element {
   }, [config?.repoPath, config?.planPath])
 
   const dirty = text !== loaded
+  const locked = !!activeRunId
+
+  // The agent may change the plan file during a run, so follow the file while editing is locked.
+  useEffect(() => {
+    if (!locked || dirty) return
+    const timer = setInterval(() => void load(), 5000)
+    return () => clearInterval(timer)
+  }, [locked, dirty])
 
   const save = async (): Promise<void> => {
+    if (locked) return
     const res = await window.api.writePlan(text)
     if (!res.ok) {
       alert(res.error ?? 'Failed to save plan')
@@ -53,18 +62,20 @@ export default function PlanEditor(): JSX.Element {
             that isn't finished yet. Your plan is saved to{' '}
             <code className="text-zinc-300">{config.planPath}</code>.
             {dirty && <span className="ml-2 text-amber-300">You have changes you haven't saved.</span>}
+            {locked && <span className="ml-2 text-amber-300">A run is active, so editing is locked.</span>}
           </p>
         </div>
         <div className="flex gap-2">
           <button
             onClick={() => void load()}
-            disabled={!dirty}
+            disabled={locked || !dirty}
             className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:opacity-40"
           >
             <RotateCcw size={15} /> Undo
           </button>
           <button
             onClick={save}
+            disabled={locked}
             className="flex items-center gap-2 rounded-lg acc-solid px-4 py-2 text-sm font-medium text-white"
           >
             <Save size={16} /> {saved ? 'Saved' : 'Save'}
@@ -81,6 +92,7 @@ export default function PlanEditor(): JSX.Element {
             className="min-h-0 flex-1 w-full resize-none bg-transparent p-5 font-mono text-sm leading-relaxed text-zinc-200 outline-none"
             value={text}
             onChange={(e) => setText(e.target.value)}
+            readOnly={locked}
             spellCheck={false}
             placeholder={'# Work Plan\n\n1. The first thing you want done\n2. The next thing after that'}
           />

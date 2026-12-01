@@ -17,7 +17,7 @@ The app is useful when your usage would otherwise go unused while you are at wor
 - **Handover.** When a run is interrupted, the next one can start with a short handoff note, resume the same session, or compact that session first and then resume it.
 - **Staying alive.** The app checks the setup before every run, keeps running in the tray, can start at login, and picks a campaign up again after a restart.
 
-All progress lives in the target repository as branches and commits. The app keeps only its settings and run history in Electron's `userData` directory, and its own files in a gitignored `.agentic-scheduler/` folder inside the repository.
+All progress lives in the target repository as branches and commits. The app keeps only its settings and run history in Electron's `userData` directory, and its own files in a `.agentic-scheduler/` folder inside the repository. The plan file always exists there, even when the agentic planner or an MCP client wrote the plan, so you can read it while a run is going; editing it and the agentic chat are locked until the run ends. By default the app writes a `.gitignore` containing `*` into the plan's folder so Git leaves its contents alone; you can turn that off in Settings.
 
 ## Running the application
 

@@ -5,7 +5,7 @@ import type { Config } from '../shared/types'
 import { PLAN_TEMPLATE } from '../shared/prompt'
 import { errText, log } from './log'
 
-const CONFIG_VERSION = 3
+const CONFIG_VERSION = 4
 
 function configPath(): string {
   const dir = app.getPath('userData')
@@ -24,6 +24,7 @@ function defaults(): Config {
     reasoningEffort: null,
     reportsDir: '.agentic-scheduler/reports',
     planPath: '.agentic-scheduler/PLAN.md',
+    autoGitignorePlanDirectory: true,
     maxBudgetUsd: null,
     daily: { enabled: false, start: '22:00', end: '08:00' },
     promptTemplate: PLAN_TEMPLATE,

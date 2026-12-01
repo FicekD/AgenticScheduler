@@ -3,7 +3,8 @@ import { randomUUID } from 'crypto'
 import type { Config, PreflightResult, Run, RunEvent, RunEventKind, RunStatus } from '../shared/types'
 import { renderPrompt, resumePrompt } from '../shared/prompt'
 import { addRun, getRun, updateRun } from './store'
-import { ensureAgenticIgnored } from './repo'
+import { ensurePlanDirectoryIgnored } from './repo'
+import { ensurePlanFile } from './plan'
 import { adapterFor, resolveBin, shellQuote } from './agents'
 import { runPreflight, reportsPath } from './preflight'
 import { branchTips, commitsSince } from './git'
@@ -46,9 +47,10 @@ export async function runOrchestrator(cfg: Config, label: string, slotId: string
   if (isBusy()) throw new Error('A run is already active.')
   starting = true
   try {
+    ensurePlanFile(cfg)
     const preflight = await runPreflight(cfg)
     if (!preflight.ok) throw new PreflightError(preflight)
-    ensureAgenticIgnored(cfg.repoPath)
+    ensurePlanDirectoryIgnored(cfg)
 
     const run: Run = {
       id: randomUUID(),

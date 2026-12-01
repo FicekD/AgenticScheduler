@@ -8,11 +8,11 @@ import { runOrchestrator, cancelRun, isBusy, onRunFinished, PreflightError } fro
 import { getCampaign, initCampaign, startCampaign, stopCampaign } from './campaign'
 import { lastPreflight, reportsPath, runPreflight } from './preflight'
 import { startMcp, mcpInfo } from './mcp'
-import { listReports, readPlan, readReport, writePlan } from './plan'
+import { ensurePlanFile, listReports, readPlan, readReport, writePlan } from './plan'
 import { approvePlan, cancelPlanner, getPlanner, loadPlanner, resetPlanner, sendToPlanner } from './planner'
 import { applySchedule } from './scheduler'
 import { loadWindowState, trackWindowState } from './windowState'
-import { ensureAgenticIgnored } from './repo'
+import { ensurePlanDirectoryIgnored } from './repo'
 import { detectAgents } from './agents'
 import { clearLogs, errText, listLogs, log, logFilePath } from './log'
 import { ICON_PATH } from './ui'
@@ -158,7 +158,8 @@ function applyConfig(next: Config): Config {
   const port = config.apiPort
   config = saveConfig(next)
   if (config.apiPort !== port) startMcp(config.apiPort, mcpDeps)
-  ensureAgenticIgnored(config.repoPath)
+  ensurePlanFile(config)
+  ensurePlanDirectoryIgnored(config)
   applySchedule(() => config)
   applyLoginItem()
   if (win && !win.isDestroyed()) {
@@ -189,6 +190,7 @@ function registerIpc(): void {
 
   ipcMain.handle('plan:read', () => readPlan(config))
   ipcMain.handle('plan:write', (_e, content: string) => {
+    if (isBusy()) return { ok: false, error: 'The plan cannot be edited while a run is active.' }
     try {
       writePlan(config, content)
       return { ok: true }
@@ -199,10 +201,22 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('planner:get', () => getPlanner())
-  ipcMain.handle('planner:send', (_e, text: string) => sendToPlanner(config, text))
-  ipcMain.handle('planner:approve', (_e, plan: string) => approvePlan(config, plan))
-  ipcMain.handle('planner:cancel', () => cancelPlanner())
-  ipcMain.handle('planner:reset', () => resetPlanner())
+  ipcMain.handle('planner:send', (_e, text: string) => {
+    if (isBusy()) throw new Error('Agentic chat is disabled while a run is active.')
+    return sendToPlanner(config, text)
+  })
+  ipcMain.handle('planner:approve', (_e, plan: string) => {
+    if (isBusy()) throw new Error('Agentic chat is disabled while a run is active.')
+    return approvePlan(config, plan)
+  })
+  ipcMain.handle('planner:cancel', () => {
+    if (isBusy()) throw new Error('Agentic chat is disabled while a run is active.')
+    return cancelPlanner()
+  })
+  ipcMain.handle('planner:reset', () => {
+    if (isBusy()) throw new Error('Agentic chat is disabled while a run is active.')
+    return resetPlanner()
+  })
   ipcMain.handle('mcp:info', () => mcpInfo())
   ipcMain.handle('usage:get', () => getUsage())
   ipcMain.handle('usage:refresh', () => refreshUsage(config))
@@ -259,7 +273,8 @@ if (!app.requestSingleInstanceLock()) {
 function start(): void {
   checkBuild()
   config = loadConfig()
-  ensureAgenticIgnored(config.repoPath)
+  ensurePlanFile(config)
+  ensurePlanDirectoryIgnored(config)
   // A run still marked as running belonged to a process that died with the previous app.
   for (const r of listRuns().filter((r) => r.status === 'running')) {
     updateRun(r.id, { status: 'incomplete', endedAt: Date.now(), error: 'the app closed during this run' })

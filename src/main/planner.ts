@@ -8,6 +8,7 @@ import { renderTemplate } from '../shared/prompt'
 import { adapterFor, resolveBin, shellQuote } from './agents'
 import { sendToUi } from './ui'
 import { killTree } from './proc'
+import { writePlan } from './plan'
 import { errText, log } from './log'
 
 const PROPOSAL = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/gi
@@ -114,8 +115,10 @@ ${request}`
 }
 
 function approvePrompt(cfg: Config, plan: string): string {
-  return `The owner approved the plan below. Set it up now, exactly as approved, where the unattended sessions
-will look for it as the run prompt describes (the plan file ${cfg.planPath}, or the project's tracker).
+  return `The owner approved the plan below, and the scheduler has already saved it to ${cfg.planPath}. Set it
+up now, exactly as approved, where the unattended sessions will look for it as the run prompt describes.
+If they read the plan file, bring ${cfg.planPath} into the form the run prompt expects without changing
+its content. If they read the project's tracker, create the items there and leave the plan file as it is.
 Don't implement the items themselves and don't commit. When you are done, reply with a short summary
 of what you created.
 
@@ -206,6 +209,7 @@ export function approvePlan(cfg: Config, plan: string): PlannerState {
   if (state.phase !== 'idle') throw new Error('The agent is still working.')
   if (!state.sessionId) throw new Error('There is no conversation to continue.')
   if (!plan.trim()) throw new Error('The plan is empty.')
+  writePlan(cfg, `${plan.trim()}\n`)
   state = { ...state, phase: 'applying', proposal: null }
   push('status', 'You approved the plan. The agent is setting it up.')
   turn(cfg, approvePrompt(cfg, plan), false)

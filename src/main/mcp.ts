@@ -72,6 +72,7 @@ const configPatch = z
     reasoningEffort: z.string().nullable(),
     reportsDir: z.string().describe('relative to the repository'),
     planPath: z.string().describe('relative to the repository'),
+    autoGitignorePlanDirectory: z.boolean().describe('write * to a .gitignore beside the plan file'),
     maxBudgetUsd: z.number().nullable(),
     daily: z
       .object({ enabled: z.boolean(), start: z.string(), end: z.string() })
@@ -200,6 +201,7 @@ function buildServer(deps: McpDeps): McpServer {
     'write_plan',
     { description: 'Replace the content of the plan file.', inputSchema: { content: z.string() } },
     async ({ content }) => {
+      if (isBusy()) throw new Error('The plan cannot be edited while a run is active.')
       writePlan(cfg(), content)
       return json({ ok: true })
     }

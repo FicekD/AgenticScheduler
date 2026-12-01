@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useStore } from '../store'
 import { cx } from './common'
 import PlanEditor from './PlanEditor'
 import PlannerChat from './PlannerChat'
@@ -11,7 +12,9 @@ const MODES: Array<[Mode, string]> = [
 ]
 
 export default function Plan(): JSX.Element {
-  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('planMode') as Mode) || 'manual')
+  const { activeRunId } = useStore()
+  const [chosen, setMode] = useState<Mode>(() => (localStorage.getItem('planMode') as Mode) || 'manual')
+  const mode = activeRunId ? 'manual' : chosen
 
   const pick = (m: Mode): void => {
     localStorage.setItem('planMode', m)
@@ -27,7 +30,11 @@ export default function Plan(): JSX.Element {
             <button
               key={m}
               onClick={() => pick(m)}
-              className={cx('rounded-md px-4 py-1.5 text-sm', mode === m ? 'acc-soft text-white' : 'text-zinc-400 hover:text-zinc-200')}
+              disabled={!!activeRunId && m === 'agentic'}
+              className={cx(
+                'rounded-md px-4 py-1.5 text-sm disabled:opacity-40',
+                mode === m ? 'acc-soft text-white' : 'text-zinc-400 hover:text-zinc-200'
+              )}
             >
               {name}
             </button>

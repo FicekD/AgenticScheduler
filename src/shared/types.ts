@@ -51,6 +51,7 @@ export interface Config {
   reasoningEffort: string | null // null = let the agent pick
   reportsDir: string // relative to repo
   planPath: string // relative to repo
+  autoGitignorePlanDirectory: boolean // write * to <plan directory>/.gitignore
   maxBudgetUsd: number | null // Claude Code only
   daily: DailyWindow
   promptTemplate: string

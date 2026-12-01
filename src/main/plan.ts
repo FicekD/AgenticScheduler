@@ -4,20 +4,34 @@ import type { Config, ReportFile } from '../shared/types'
 import { reportsPath } from './preflight'
 import { errText, log } from './log'
 
+// Keep a real, visible file in the target repository even before anyone has written a plan.
+// This also gives agents and MCP clients a stable path to inspect.
+export function ensurePlanFile(cfg: Config): string | null {
+  if (!cfg.repoPath) return null
+  const p = join(cfg.repoPath, cfg.planPath)
+  if (!existsSync(p)) {
+    mkdirSync(dirname(p), { recursive: true })
+    writeFileSync(p, '', 'utf-8')
+    log.info('plan', 'created empty plan', p)
+  }
+  return p
+}
+
 export function readPlan(cfg: Config): string {
   if (!cfg.repoPath) return ''
   try {
-    return readFileSync(join(cfg.repoPath, cfg.planPath), 'utf-8')
+    const p = ensurePlanFile(cfg)
+    return p ? readFileSync(p, 'utf-8') : ''
   } catch (err) {
-    log.debug('plan', 'no plan file yet', errText(err))
+    log.debug('plan', 'could not read or create the plan file', errText(err))
     return ''
   }
 }
 
 export function writePlan(cfg: Config, content: string): void {
   if (!cfg.repoPath) throw new Error('No repository set.')
-  const p = join(cfg.repoPath, cfg.planPath)
-  mkdirSync(dirname(p), { recursive: true })
+  const p = ensurePlanFile(cfg)
+  if (!p) throw new Error('No repository set.')
   writeFileSync(p, content, 'utf-8')
   log.info('plan', `saved plan (${content.length} chars)`, p)
 }

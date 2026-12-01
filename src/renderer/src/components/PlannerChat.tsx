@@ -19,7 +19,7 @@ function Message({ m }: { m: ChatMessage }): JSX.Element {
   return <Markdown>{m.text}</Markdown>
 }
 
-function Proposal({ plan, onApprove }: { plan: string; onApprove: (plan: string) => void }): JSX.Element {
+function Proposal({ plan, onApprove, disabled }: { plan: string; onApprove: (plan: string) => void; disabled: boolean }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(plan)
 
@@ -32,11 +32,12 @@ function Proposal({ plan, onApprove }: { plan: string; onApprove: (plan: string)
         <span className="text-xs text-zinc-500">Nothing has changed yet. The agent sets this up only once you approve it.</span>
         <button
           onClick={() => setEditing((e) => !e)}
+          disabled={disabled}
           className="ml-auto flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/5"
         >
           <Pencil size={14} /> {editing ? 'Preview' : 'Edit'}
         </button>
-        <button onClick={() => onApprove(text)} className="flex items-center gap-1.5 rounded-lg acc-solid px-3 py-1.5 text-sm font-medium text-white">
+        <button disabled={disabled} onClick={() => onApprove(text)} className="flex items-center gap-1.5 rounded-lg acc-solid px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40">
           <Check size={15} /> Approve and set up
         </button>
       </div>
@@ -45,6 +46,7 @@ function Proposal({ plan, onApprove }: { plan: string; onApprove: (plan: string)
           <textarea
             className="h-[36vh] w-full resize-none bg-transparent font-mono text-xs leading-relaxed text-zinc-200 outline-none"
             value={text}
+            readOnly={disabled}
             onChange={(e) => setText(e.target.value)}
             spellCheck={false}
           />
@@ -57,7 +59,7 @@ function Proposal({ plan, onApprove }: { plan: string; onApprove: (plan: string)
 }
 
 export default function PlannerChat(): JSX.Element {
-  const { config } = useStore()
+  const { config, activeRunId } = useStore()
   const [state, setState] = useState<PlannerState | null>(null)
   const [input, setInput] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
@@ -93,6 +95,7 @@ export default function PlannerChat(): JSX.Element {
   if (!state) return <div className="text-sm text-zinc-500">Loading the conversation…</div>
 
   const busy = state.phase !== 'idle'
+  const runActive = !!activeRunId
   const otherRepo = state.repoPath && state.repoPath !== config.repoPath
 
   return (
@@ -103,7 +106,7 @@ export default function PlannerChat(): JSX.Element {
         </p>
         <button
           onClick={() => void call(() => window.api.resetPlanner())}
-          disabled={state.messages.length === 0}
+          disabled={runActive || state.messages.length === 0}
           className="flex shrink-0 items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:opacity-40"
         >
           <RotateCcw size={15} /> New conversation
@@ -124,14 +127,15 @@ export default function PlannerChat(): JSX.Element {
               {state.phase === 'thinking' ? 'The agent is working on it' : 'Setting up the approved plan'}
             </div>
           )}
-          {state.proposal && !busy && <Proposal plan={state.proposal} onApprove={(plan) => void call(() => window.api.approvePlan(plan))} />}
+          {runActive && <div className="text-center text-xs text-amber-300">Planning is disabled while a run is active.</div>}
+          {state.proposal && !busy && <Proposal plan={state.proposal} disabled={runActive} onApprove={(plan) => void call(() => window.api.approvePlan(plan))} />}
         </div>
 
         <div className="flex items-end gap-2 border-t border-white/8 p-3">
           <textarea
             rows={3}
             value={input}
-            disabled={busy}
+            disabled={busy || runActive}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -139,12 +143,13 @@ export default function PlannerChat(): JSX.Element {
                 send()
               }
             }}
-            placeholder={busy ? '' : state.proposal ? 'Ask for changes, or approve the plan above' : 'Message the planning agent'}
+            placeholder={runActive ? 'Planning is disabled while a run is active' : busy ? '' : state.proposal ? 'Ask for changes, or approve the plan above' : 'Message the planning agent'}
             className="min-h-0 flex-1 resize-none rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none acc-focus disabled:opacity-50"
           />
           {busy ? (
             <button
               onClick={() => void call(() => window.api.cancelPlanner())}
+              disabled={runActive}
               className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-zinc-300 hover:bg-white/5"
             >
               <Square size={14} /> Stop
@@ -152,7 +157,7 @@ export default function PlannerChat(): JSX.Element {
           ) : (
             <button
               onClick={send}
-              disabled={!input.trim()}
+              disabled={runActive || !input.trim()}
               className={cx('flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium', input.trim() ? 'acc-solid text-white' : 'bg-zinc-800 text-zinc-500')}
             >
               <Send size={15} /> Send

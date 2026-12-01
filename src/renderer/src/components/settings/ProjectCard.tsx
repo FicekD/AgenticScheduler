@@ -8,6 +8,16 @@ export default function ProjectCard({ draft, update }: CardProps): JSX.Element {
         <div>
           <div className={label}>Plan file</div>
           <input className={`${field} mt-1`} value={draft.planPath} onChange={(e) => update({ planPath: e.target.value })} />
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+            <input
+              type="checkbox"
+              checked={draft.autoGitignorePlanDirectory}
+              onChange={(e) => update({ autoGitignorePlanDirectory: e.target.checked })}
+              className="h-3.5 w-3.5 acc-check"
+            />
+            Ignore this directory's contents in Git
+          </label>
+          <div className={hint}>Writes <code>*</code> to <code>&lt;plan directory&gt;/.gitignore</code>.</div>
         </div>
         <div>
           <div className={label}>Reports folder</div>
