@@ -45,9 +45,23 @@ export const claude: AgentAdapter = {
             emit('assistant', block.text.trim())
           } else if (block.type === 'tool_use') {
             const name = block.name ?? 'tool'
-            const hint = block.input?.description || block.input?.command || block.input?.prompt
-            emit('tool', hint ? `${name} — ${String(hint).slice(0, 120)}` : name)
+            const { description, ...input } = block.input ?? {}
+            const hint = description || input.skill || input.pattern || input.file_path || input.query
+            const detail = typeof input.command === 'string'
+              ? input.command
+              : Object.keys(input).length ? JSON.stringify(input, null, 2) : undefined
+            emit('tool', hint ? `${name} — ${hint}` : name, { toolId: block.id, detail })
           }
+        }
+        break
+      }
+      case 'user': {
+        for (const block of obj.message?.content ?? []) {
+          if (block.type !== 'tool_result' || !block.tool_use_id) continue
+          emit('tool-result', 'Tool result', {
+            toolId: block.tool_use_id,
+            toolResult: { failed: block.is_error === true }
+          })
         }
         break
       }
@@ -76,7 +90,7 @@ export const claude: AgentAdapter = {
         run.costUsd = typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : run.costUsd
         run.numTurns = typeof obj.num_turns === 'number' ? obj.num_turns : run.numTurns
         if (typeof obj.result === 'string') run.summary = obj.result.slice(-4000)
-        if (obj.is_error && obj.result) emit('error', String(obj.result).slice(0, 1000))
+        if (obj.is_error && obj.result) emit('error', String(obj.result))
         emit('result', obj.subtype ? `result: ${obj.subtype}` : 'result')
         break
       }

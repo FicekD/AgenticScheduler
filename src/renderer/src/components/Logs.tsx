@@ -89,18 +89,18 @@ export default function Logs(): JSX.Element {
             </div>
           )}
           {visible.map((e, i) => (
-            <div key={i} className="flex gap-2 py-0.5">
-              <span className="shrink-0 text-zinc-600">
+            <div key={i} className="grid grid-cols-[8ch_5ch_12ch_minmax(0,1fr)] items-baseline gap-x-3 py-1">
+              <span className="text-zinc-500">
                 {new Date(e.ts).toLocaleTimeString(undefined, { hour12: false })}
               </span>
-              <span className={cx('w-10 shrink-0 uppercase', LEVEL_COLOR[e.level])}>{e.level}</span>
-              <span className="shrink-0 text-zinc-500">[{e.scope}]</span>
-              <span className="min-w-0 wrap-break-word text-zinc-300">
-                {e.message}
+              <span className={cx('uppercase', LEVEL_COLOR[e.level])}>{e.level}</span>
+              <span className="wrap-anywhere text-zinc-500">[{e.scope}]</span>
+              <div className="whitespace-pre-wrap wrap-anywhere text-zinc-300">
+                <div>{e.message}</div>
                 {e.detail && (
-                  <span className="whitespace-pre-wrap text-zinc-600"> :: {e.detail}</span>
+                  <div className="text-zinc-500">{e.detail}</div>
                 )}
-              </span>
+              </div>
             </div>
           ))}
           <div ref={endRef} />

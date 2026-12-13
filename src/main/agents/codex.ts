@@ -2,18 +2,21 @@ import type { AgentAdapter } from './types'
 
 // `codex exec --json` streams JSONL: thread.started, turn.*, and item.started/updated/completed
 // carrying a typed item (agent_message, command_execution, file_change, mcp_tool_call, ...).
-function describe(item: any): string | null {
+function describe(item: any): { text: string; detail?: string } | null {
   switch (item.type) {
     case 'command_execution':
-      return `bash — ${String(item.command ?? '').replace(/\s+/g, ' ').slice(0, 120)}`
+      return { text: 'Command', detail: item.command }
     case 'file_change': {
       const paths = (item.changes ?? []).map((c: any) => c.path).filter(Boolean)
-      return `edit — ${paths.join(', ').slice(0, 120) || 'files'}`
+      return { text: 'Edit files', detail: paths.join('\n') }
     }
     case 'mcp_tool_call':
-      return `${item.server ?? 'mcp'}.${item.tool ?? 'tool'}`
+      return {
+        text: `${item.server ?? 'mcp'}.${item.tool ?? 'tool'}`,
+        detail: item.arguments == null ? undefined : JSON.stringify(item.arguments, null, 2)
+      }
     case 'web_search':
-      return `search — ${String(item.query ?? '').slice(0, 120)}`
+      return { text: 'Web search', detail: item.query }
     default:
       return null
   }
@@ -72,10 +75,20 @@ export const codex: AgentAdapter = {
             break
           }
           // Tools stream start → completed; announce each item once, as soon as it appears.
-          const text = describe(item)
-          if (text && !announced.has(item.id)) {
+          const tool = describe(item)
+          if (!tool) break
+          if (!announced.has(item.id)) {
             announced.add(item.id)
-            emit('tool', text)
+            emit('tool', tool.text, { toolId: item.id, detail: tool.detail })
+          }
+          if (obj.type === 'item.completed') {
+            announced.delete(item.id)
+            const exitCode = typeof item.exit_code === 'number' ? item.exit_code : undefined
+            emit('tool-result', tool.text, {
+              toolId: item.id,
+              toolResult: { failed: item.status === 'failed' || (exitCode != null && exitCode !== 0), exitCode },
+              detail: tool.detail
+            })
           }
           break
         }

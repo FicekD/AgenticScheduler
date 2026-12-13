@@ -3,9 +3,10 @@ import { spawn, ChildProcess } from 'child_process'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
-import type { ChatMessage, Config, PlannerState, Run, RunEventKind } from '../shared/types'
+import type { ChatMessage, Config, PlannerState, Run } from '../shared/types'
 import { renderTemplate } from '../shared/prompt'
 import { adapterFor, resolveBin, shellQuote } from './agents'
+import type { Emit } from './agents/types'
 import { sendToUi } from './ui'
 import { killTree } from './proc'
 import { writePlan } from './plan'
@@ -138,13 +139,15 @@ function turn(cfg: Config, prompt: string, readOnly: boolean): void {
 
   const run = { sessionId: state.sessionId, summary: null, rateLimit: null } as unknown as Run
   let said = ''
-  const onEvent = (kind: RunEventKind, text: string): void => {
+  const onEvent: Emit = (kind, text, details) => {
     if (kind === 'assistant') {
       said += `\n${text}`
       const shown = text.replace(PROPOSAL, '').trim()
       if (shown) push('assistant', shown)
-    } else if (kind === 'tool') push('tool', text)
-    else if (kind === 'error') push('error', text)
+    } else if (kind === 'tool') {
+      const preview = details?.detail?.replace(/\s+/g, ' ').slice(0, 120)
+      push('tool', preview && !text.includes(' — ') ? `${text} — ${preview}` : text)
+    } else if (kind === 'error') push('error', text)
   }
   const parse = agent.createParser(run, onEvent)
 

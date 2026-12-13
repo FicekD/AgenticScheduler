@@ -15,6 +15,7 @@ function Window({
   action?: React.ReactNode
 }): JSX.Element {
   const pct = used == null ? null : Math.round(used * 100)
+  const color = pct == null || pct < 90 ? 'text-white' : pct < 100 ? 'text-amber-300' : 'text-red-400'
   return (
     <div className="rounded-lg border border-white/8 bg-black/20 px-3 py-2">
       <div className="flex items-center gap-2 text-xs text-zinc-500">
@@ -22,7 +23,7 @@ function Window({
         {action}
       </div>
       <div className="mt-1 flex items-baseline gap-2">
-        <span className={cx('text-lg font-semibold', pct != null && pct >= 90 ? 'text-amber-300' : 'text-white')}>
+        <span className={cx('text-lg font-semibold', color)}>
           {pct == null ? 'unknown' : `${pct}% used`}
         </span>
         {resets && <span className="text-xs text-zinc-500">resets {fmtTime(resets)}</span>}

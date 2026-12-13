@@ -1,25 +1,18 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Play, Zap } from 'lucide-react'
 import { useStore } from '../store'
-import { Card, cx } from './common'
+import { Card } from './common'
 import Continuous from './Continuous'
+import RunEventRow from './RunEventRow'
 import RunItem from './RunItem'
-
-const KIND_COLOR: Record<string, string> = {
-  status: 'acc-text',
-  assistant: 'text-zinc-200',
-  tool: 'acc-text',
-  result: 'text-emerald-300',
-  stderr: 'text-amber-300',
-  error: 'text-rose-300'
-}
 
 export default function Dashboard(): JSX.Element {
   const { runs, log, activeRunId, runNow, clearLog } = useStore()
   const logRef = useRef<HTMLDivElement>(null)
+  const followLog = useRef(true)
 
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
+  useLayoutEffect(() => {
+    if (followLog.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [log])
 
   const active = runs.find((r) => r.id === activeRunId)
@@ -57,7 +50,7 @@ export default function Dashboard(): JSX.Element {
       <Continuous />
 
       <div className="grid min-h-0 flex-1 grid-cols-5 gap-4">
-        <Card className="col-span-3 flex min-h-0 flex-col">
+        <Card className="col-span-3 flex min-h-0 min-w-0 flex-col">
           <div className="flex items-center gap-2 border-b border-white/8 px-4 py-3">
             <Zap size={15} className="acc-text" />
             <span className="text-sm font-medium text-white">Current status</span>
@@ -68,23 +61,19 @@ export default function Dashboard(): JSX.Element {
               </span>
             )}
           </div>
-          <div ref={logRef} className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">
+          <div
+            ref={logRef}
+            onScroll={({ currentTarget: pane }) => {
+              followLog.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 24
+            }}
+            className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed"
+          >
             {log.length === 0 && (
               <div className="text-zinc-600">
                 Nothing is happening yet. Once you start a run, you'll see it unfold here line by line.
               </div>
             )}
-            {log.map((l, i) => (
-              <div key={i} className="flex gap-2 py-0.5">
-                <span className="shrink-0 text-zinc-600">
-                  {new Date(l.ts).toLocaleTimeString(undefined, { hour12: false })}
-                </span>
-                <span className={cx('shrink-0 uppercase', KIND_COLOR[l.kind] ?? 'text-zinc-400')}>
-                  {l.kind}
-                </span>
-                <span className="whitespace-pre-wrap break-words text-zinc-300">{l.text}</span>
-              </div>
-            ))}
+            {log.map((line) => <RunEventRow key={line.id} event={line} />)}
           </div>
         </Card>
 

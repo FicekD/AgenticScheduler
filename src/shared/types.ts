@@ -145,11 +145,18 @@ export type RunEventKind =
   | 'status'
   | 'assistant'
   | 'tool'
+  | 'tool-result'
   | 'result'
   | 'stderr'
   | 'error'
 
-export interface RunEvent {
+export interface RunEventDetails {
+  detail?: string
+  toolId?: string
+  toolResult?: { failed: boolean; exitCode?: number }
+}
+
+export interface RunEvent extends RunEventDetails {
   runId: string
   ts: number
   kind: RunEventKind

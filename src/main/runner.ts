@@ -1,6 +1,6 @@
 import { spawn, ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
-import type { Config, PreflightResult, Run, RunEvent, RunEventKind, RunStatus } from '../shared/types'
+import type { Config, PreflightResult, Run, RunEvent, RunEventDetails, RunEventKind, RunStatus } from '../shared/types'
 import { renderPrompt, resumePrompt } from '../shared/prompt'
 import { addRun, getRun, updateRun } from './store'
 import { ensurePlanDirectoryIgnored } from './repo'
@@ -36,8 +36,8 @@ export function isBusy(): boolean {
   return starting || active.size > 0
 }
 
-function emit(runId: string, kind: RunEventKind, text: string): void {
-  const ev: RunEvent = { runId, ts: Date.now(), kind, text }
+function emit(runId: string, kind: RunEventKind, text: string, details?: RunEventDetails): void {
+  const ev: RunEvent = { runId, ts: Date.now(), kind, text, ...details }
   sendToUi('run:event', ev)
 }
 
@@ -125,13 +125,16 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
   const agent = adapterFor(cfg.agent)
   const transcript: string[] = []
   let failText = ''
-  const emitEvent = (kind: RunEventKind, text: string): void => {
+  const emitEvent = (kind: RunEventKind, text: string, details?: RunEventDetails): void => {
     // Claude reports usage limits on stderr; Codex reports them as stream error events.
     if (kind === 'error' || kind === 'stderr') failText = (failText + '\n' + text).slice(-4000)
     if (kind === 'error') log.error('agent', text)
     else if (kind === 'stderr') log.debug('agent', text)
-    if (kind !== 'stderr') transcript.push(`[${new Date().toISOString().slice(11, 19)}] ${kind}: ${text}`)
-    emit(run.id, kind, text)
+    if (kind !== 'stderr' && kind !== 'tool-result') {
+      const preview = details?.detail?.replace(/\s+/g, ' ').slice(0, 120)
+      transcript.push(`[${new Date().toISOString().slice(11, 19)}] ${kind}: ${text}${preview ? ` (${preview})` : ''}`)
+    }
+    emit(run.id, kind, text, details)
   }
   const parseLine = agent.createParser(run, emitEvent)
 
@@ -173,7 +176,7 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
     const t = chunk.trim()
-    if (t) emitEvent('stderr', t.slice(0, 300))
+    if (t) emitEvent('stderr', t)
   })
 
   let finalized = false

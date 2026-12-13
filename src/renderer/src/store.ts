@@ -1,11 +1,11 @@
 import { create } from 'zustand'
 import type { Campaign, Config, LogEntry, LogLevel, PreflightResult, Run, RunEvent, ReportFile, UsageSnapshot } from '@shared/types'
 
-export interface LogLine {
-  ts: number
-  kind: RunEvent['kind']
-  text: string
+interface LogLine extends RunEvent {
+  id: number
 }
+
+let nextLogId = 0
 
 interface AppState {
   config: Config | null
@@ -93,14 +93,28 @@ export const useStore = create<AppState>((set, get) => ({
   runNow: async () => {
     const res = await window.api.runNow('Manual')
     if (!res.ok) return res.error ?? 'Failed to start run'
-    set({ log: [] })
+    const runId = res.run?.id
+    if (runId) set((s) => ({ log: s.log.filter((line) => line.runId === runId) }))
     void get().refreshRuns()
     return null
   },
 
   pushLog: (ev) => {
     if (ev.runId === 'scheduler' || ev.runId === get().activeRunId || get().activeRunId === null) {
-      set((s) => ({ log: [...s.log.slice(-400), { ts: ev.ts, kind: ev.kind, text: ev.text }] }))
+      set((s) => {
+        if (ev.kind === 'tool-result' && ev.toolId) {
+          const index = s.log.findIndex(
+            (line) => line.kind === 'tool' && line.runId === ev.runId && line.toolId === ev.toolId
+          )
+          if (index >= 0) {
+            const log = s.log.slice()
+            const call = log[index]
+            log[index] = { ...call, detail: ev.detail || call.detail, toolResult: ev.toolResult }
+            return { log }
+          }
+        }
+        return { log: [...s.log.slice(-400), { ...ev, id: ++nextLogId }] }
+      })
     }
   },
 

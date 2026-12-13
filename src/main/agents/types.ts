@@ -1,6 +1,6 @@
-import type { Config, Run, RunEventKind } from '../../shared/types'
+import type { Config, Run, RunEventDetails, RunEventKind } from '../../shared/types'
 
-export type Emit = (kind: RunEventKind, text: string) => void
+export type Emit = (kind: RunEventKind, text: string, details?: RunEventDetails) => void
 
 export interface AgentAdapter {
   label: string
