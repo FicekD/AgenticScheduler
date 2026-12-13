@@ -2,30 +2,22 @@ import { useState } from 'react'
 import { RotateCw } from 'lucide-react'
 import { useStore } from '../store'
 import { cx, fmtTime } from './common'
+import { AGENTS } from './settings/fields'
 
-function Window({
-  title,
-  used,
-  resets,
-  action
-}: {
+function Window({ title, used, resets, threshold }: {
   title: string
-  used: number | null
+  used: number | null | undefined
   resets: number | null | undefined
-  action?: React.ReactNode
+  threshold: number | null
 }): JSX.Element {
   const pct = used == null ? null : Math.round(used * 100)
-  const color = pct == null || pct < 90 ? 'text-white' : pct < 100 ? 'text-amber-300' : 'text-red-400'
+  const color = pct == null ? 'text-zinc-500' : pct >= 100 ? 'text-red-400' :
+    threshold != null && used! * 100 >= threshold ? 'text-amber-300' : 'text-white'
   return (
-    <div className="rounded-lg border border-white/8 bg-black/20 px-3 py-2">
-      <div className="flex items-center gap-2 text-xs text-zinc-500">
-        {title}
-        {action}
-      </div>
-      <div className="mt-1 flex items-baseline gap-2">
-        <span className={cx('text-lg font-semibold', color)}>
-          {pct == null ? 'unknown' : `${pct}% used`}
-        </span>
+    <div>
+      <div className="text-xs text-zinc-500">{title}</div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+        <span className={cx('text-sm font-semibold', color)}>{pct == null ? '—' : `${pct}% used`}</span>
         {resets && <span className="text-xs text-zinc-500">resets {fmtTime(resets)}</span>}
       </div>
       {pct != null && (
@@ -38,21 +30,10 @@ function Window({
 }
 
 export default function CampaignStats(): JSX.Element {
-  const { runs, usage: live, preflight, reportsDir, checkSetup, setUsage } = useStore()
+  const { config, usage, preflight, reportsDir, checkSetup, setUsage } = useStore()
   const [checking, setChecking] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  // Until Claude Code has been asked, the last figures a run reported are better than nothing.
-  const reported = runs.find((r) => r.rateLimit)
-  const rl = reported?.rateLimit
-  const usage = live ?? (rl && reported
-    ? {
-        at: reported.endedAt ?? reported.startedAt,
-        fiveHour: rl.fiveHour,
-        fiveHourResetsAt: rl.fiveHourResetsAt ?? (rl.type === 'five_hour' ? rl.resetsAt : null),
-        sevenDay: rl.sevenDay,
-        sevenDayResetsAt: rl.sevenDayResetsAt ?? (rl.type === 'seven_day' ? rl.resetsAt : null)
-      }
-    : null)
+  const active = new Set(config?.providerSequence.map((entry) => entry.agent))
 
   const refresh = async (): Promise<void> => {
     setRefreshing(true)
@@ -74,20 +55,30 @@ export default function CampaignStats(): JSX.Element {
 
   return (
     <div className="mt-3 grid grid-cols-3 gap-3">
-      <Window
-        title="Five-hour window"
-        used={usage?.fiveHour ?? null}
-        resets={usage?.fiveHourResetsAt}
-        action={
-          <>
-            {usage && <span className="ml-auto">checked {new Date(usage.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>}
-            <button onClick={refresh} disabled={refreshing} title="Check the usage now" className={cx(!usage && 'ml-auto', 'hover:text-zinc-200')}>
-              <RotateCw size={13} className={refreshing ? 'animate-spin' : undefined} />
-            </button>
-          </>
-        }
-      />
-      <Window title="Seven-day window" used={usage?.sevenDay ?? null} resets={usage?.sevenDayResetsAt} />
+      {AGENTS.filter(([agent]) => active.has(agent)).map(([agent, name]) => {
+        const status = usage[agent]
+        const windows = status?.usage
+        return (
+          <div key={agent} className="rounded-lg border border-white/8 bg-black/20 px-3 py-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+              {name}
+              <button onClick={refresh} disabled={refreshing} title="Check provider usage now" className="ml-auto text-zinc-500 hover:text-zinc-200">
+                <RotateCw size={13} className={refreshing ? 'animate-spin' : undefined} />
+              </button>
+            </div>
+            {windows ? (
+              <div className="mt-2 grid grid-cols-2 gap-3">
+                <Window title="Five hours" used={windows.fiveHour} resets={windows.fiveHourResetsAt} threshold={config?.usageThresholds.fiveHour ?? null} />
+                <Window title="Seven days" used={windows.sevenDay} resets={windows.sevenDayResetsAt} threshold={config?.usageThresholds.weekly ?? null} />
+              </div>
+            ) : (
+              <div className={cx('mt-2 text-xs', status?.available === false || status?.signedIn === false ? 'text-amber-300' : 'text-zinc-500')}>
+                {status?.warning ?? 'Usage pending'}
+              </div>
+            )}
+          </div>
+        )
+      })}
       <div className="rounded-lg border border-white/8 bg-black/20 px-3 py-2">
         <div className="flex items-center text-xs text-zinc-500">
           Setup
@@ -102,7 +93,7 @@ export default function CampaignStats(): JSX.Element {
           )}
           title={preflight?.output || undefined}
         >
-          {!preflight ? 'Not checked yet' : preflight.ok ? `Ready, checked ${fmtTime(preflight.at)}` : preflight.message}
+          {!preflight ? 'Pending' : preflight.ok ? `Ready, checked ${fmtTime(preflight.at)}` : preflight.message}
         </div>
         <div className="mt-0.5 truncate text-xs text-zinc-500" title={reportsDir}>
           Reports from {reportsDir || 'no repository'}

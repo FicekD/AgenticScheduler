@@ -67,7 +67,7 @@ export default function Continuous(): JSX.Element {
               <div className="text-base font-semibold text-white">Working back to back {deadlineText(campaign.until)}</div>
               <div className="text-sm text-zinc-400">
                 {campaign.nextAt ? `${fmtCountdown(campaign.nextAt)} (${fmtTime(campaign.nextAt)})` : 'A run is going'}
-                {`, ${campaign.runs}${campaign.maxRuns ? ` of ${campaign.maxRuns}` : ''} run(s) so far`}
+                {`, ${campaign.runs}${campaign.maxRuns ? ` of ${campaign.maxRuns}` : ''} tasks closed`}
                 {campaign.failures > 0 && `, ${campaign.failures} without progress in a row`}
                 {campaign.preflightFailures > 0 && `, preflight failed ${campaign.preflightFailures} time(s)`}
               </div>
@@ -106,6 +106,9 @@ export default function Continuous(): JSX.Element {
 
       {!active && campaign?.stopReason && (
         <div className="mt-2 text-sm text-zinc-500">The last campaign stopped because {campaign.stopReason}.</div>
+      )}
+      {active && campaign.waitingReason && (
+        <div className="mt-2 text-xs text-amber-300">{campaign.waitingReason}</div>
       )}
 
       <CampaignStats />

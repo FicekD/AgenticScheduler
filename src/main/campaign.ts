@@ -6,11 +6,11 @@ import { isBusy, onRunFinished, PreflightError, runOrchestrator } from './runner
 import { runPreflight } from './preflight'
 import { notify, sendToUi } from './ui'
 import { errText, log } from './log'
+import { ProvidersUnavailable, unfinished } from './providers'
+import { updateRun } from './store'
 
 const NEXT_RUN_DELAY = 60_000
 const FAILURE_DELAY = 5 * 60_000
-const LIMIT_RETRY = 30 * 60_000 // when the agent hit a limit without saying when it resets
-const RESET_MARGIN = 2 * 60_000
 const MAX_FAILURES = 3
 const MAX_PREFLIGHT_FAILURES = 6 // half an hour of an unreachable tracker
 
@@ -47,6 +47,10 @@ export function getCampaign(): Campaign | null {
   return state
 }
 
+export function recheckCampaignProviders(): void {
+  if (state?.active && state.waitingReason && !isBusy()) schedule(Date.now())
+}
+
 // byUser: stopped from the app or the API, which needs no notification.
 export function stopCampaign(reason: string, byUser = false): Campaign | null {
   if (timer) clearTimeout(timer)
@@ -54,25 +58,27 @@ export function stopCampaign(reason: string, byUser = false): Campaign | null {
   holdAwake(false)
   if (!state) return null
   const wasActive = state.active
-  state = { ...state, active: false, nextAt: null, stopReason: reason }
-  log.info('campaign', `stopped: ${reason}`, `${state.runs} run(s)`)
+  state = { ...state, active: false, nextAt: null, waitingReason: null, stopReason: reason }
+  log.info('campaign', `stopped: ${reason}`, `${state.runs} task(s)`)
   persist()
-  if (wasActive && !byUser) notify('Continuous mode stopped', `After ${state.runs} run(s): ${reason}`)
+  if (wasActive && !byUser) notify('Continuous mode stopped', `After ${state.runs} task(s): ${reason}`)
   return state
 }
 
-function schedule(at: number): void {
+function schedule(at: number, waitingReason: string | null = null): void {
   if (!state?.active) return
   if (state.maxRuns && state.runs >= state.maxRuns) {
-    stopCampaign(`it reached its limit of ${state.maxRuns} run(s)`)
+    stopCampaign(`it reached its limit of ${state.maxRuns} task(s)`)
     return
   }
   if (at >= state.until) {
-    stopCampaign(`the next run (${new Date(at).toLocaleString()}) would start after the deadline`)
+    stopCampaign(waitingReason
+      ? `${waitingReason} The next check would be after the deadline.`
+      : `the next run (${new Date(at).toLocaleString()}) would start after the deadline`)
     return
   }
   if (timer) clearTimeout(timer)
-  state = { ...state, nextAt: at }
+  state = { ...state, nextAt: at, waitingReason }
   persist()
   timer = setTimeout(() => void fire(), Math.max(0, at - Date.now()))
   log.info('campaign', `next run at ${new Date(at).toLocaleString()}`)
@@ -99,13 +105,29 @@ async function fire(): Promise<void> {
   }
   // A run started by hand or by a slot is already going; its end schedules the next one.
   if (isBusy()) return
-  state = { ...state, nextAt: null }
+  const startedAt = state.startedAt
+  const sameCampaign = (): boolean => !!state?.active && state.startedAt === startedAt
+  const beforeDeadline = (): boolean => sameCampaign() && Date.now() < state!.until
+  state = { ...state, nextAt: null, waitingReason: null }
+  persist()
   try {
-    await runOrchestrator(getConfig(), `Continuous #${state.runs + 1}`, null)
-    if (!state?.active) return
-    state = { ...state, runs: state.runs + 1, preflightFailures: 0 }
+    await runOrchestrator(getConfig(), `Continuous #${state.runs + 1}`, null, { canStart: beforeDeadline })
+    if (!state || !sameCampaign()) return
+    state = { ...state, preflightFailures: 0 }
     persist()
   } catch (err) {
+    if (!sameCampaign()) {
+      if (state?.active && state.nextAt === null && !isBusy()) schedule(Date.now())
+      return
+    }
+    if (!beforeDeadline()) {
+      stopCampaign('deadline reached')
+      return
+    }
+    if (err instanceof ProvidersUnavailable) {
+      schedule(err.retryAt, err.message)
+      return
+    }
     if (err instanceof PreflightError) {
       if (err.result.failure === 'setup') stopCampaign(err.result.message)
       else preflightFailed(err.result.message, err.result.output)
@@ -117,7 +139,19 @@ async function fire(): Promise<void> {
 }
 
 async function afterRun(run: Run): Promise<void> {
-  if (!state?.active) return
+  if (!state?.active) {
+    if (!run.manual || !unfinished(run) || run.outcome === 'stop') return
+    try {
+      await runOrchestrator(getConfig(), run.label, run.slotId, { manual: true })
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      updateRun(run.id, { error: [run.error, reason].filter(Boolean).join('\n') })
+      sendToUi('runs:changed')
+      log.warn('providers', 'could not continue the task', reason)
+      notify('Task paused', reason)
+    }
+    return
+  }
   const now = Date.now()
 
   if (run.status === 'cancelled') {
@@ -127,8 +161,9 @@ async function afterRun(run: Run): Promise<void> {
   // An agent that could not reach its tracker may wrongly conclude that nothing is left, so the
   // claim only ends the campaign when the preflight still passes.
   if (run.outcome === 'stop') {
+    const startedAt = state.startedAt
     const check = await runPreflight(getConfig())
-    if (!state?.active) return
+    if (!state?.active || state.startedAt !== startedAt) return
     if (check.ok) {
       stopCampaign('the agent reported that nothing workable is left')
       return
@@ -138,23 +173,27 @@ async function afterRun(run: Run): Promise<void> {
     return
   }
   if (run.status === 'limit') {
-    const reset = run.rateLimit?.resetsAt
     state = { ...state, failures: 0 }
-    schedule(reset && reset > now ? reset + RESET_MARGIN : now + LIMIT_RETRY)
+    schedule(now)
     return
   }
-  if (run.status === 'error' || run.status === 'no-progress') {
+  if (run.status === 'error') {
+    schedule(now)
+    return
+  }
+  if (run.status === 'no-progress') {
     const failures = state.failures + 1
     state = { ...state, failures }
     if (failures >= MAX_FAILURES) {
-      stopCampaign(`${failures} runs in a row errored or made no progress`)
+      stopCampaign(`${failures} runs in a row made no progress`)
       return
     }
     schedule(now + FAILURE_DELAY)
     return
   }
 
-  state = { ...state, failures: 0 }
+  const finishedTask = !run.manual && (run.status === 'completed' || run.status === 'blocked')
+  state = { ...state, failures: 0, runs: state.runs + Number(finishedTask) }
   schedule(now + NEXT_RUN_DELAY)
 }
 
@@ -168,13 +207,14 @@ export function startCampaign(until: number, maxRuns: number | null = null): Cam
     until,
     maxRuns,
     nextAt: null,
+    waitingReason: null,
     failures: 0,
     preflightFailures: 0,
     runs: 0,
     stopReason: null
   }
   holdAwake(true)
-  log.info('campaign', `started, runs continue until ${new Date(until).toLocaleString()}`, maxRuns ? `at most ${maxRuns} run(s)` : undefined)
+  log.info('campaign', `started, runs continue until ${new Date(until).toLocaleString()}`, maxRuns ? `at most ${maxRuns} tasks` : undefined)
   persist()
   if (!isBusy()) schedule(Date.now())
   return state!
@@ -208,5 +248,5 @@ export function initCampaign(config: () => Config): void {
   }
   holdAwake(true)
   log.info('campaign', 'resuming after a restart')
-  schedule(Math.max(state.nextAt ?? 0, Date.now() + NEXT_RUN_DELAY))
+  schedule(Math.max(state.nextAt ?? 0, Date.now() + NEXT_RUN_DELAY), state.waitingReason)
 }

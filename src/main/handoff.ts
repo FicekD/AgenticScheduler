@@ -1,13 +1,14 @@
 import { app } from 'electron'
 import { spawn } from 'child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
 import type { Config, Run } from '../shared/types'
-import { listRuns } from './store'
 import { resolveBin, shellQuote } from './agents'
+import { codexModels } from './agents/detect'
 import { workingState } from './git'
+import { taskHistory } from './providers'
 import { killTree } from './proc'
 import { errText, log } from './log'
 
@@ -21,31 +22,29 @@ function transcriptDir(): string {
   return dir
 }
 
-export function saveTranscript(runId: string, lines: string[]): void {
-  const dir = transcriptDir()
+export function saveTranscript(run: Run, lines: string[]): void {
   try {
-    writeFileSync(join(dir, `${runId}.log`), lines.join('\n').slice(-200_000))
+    const dir = transcriptDir()
+    writeFileSync(join(dir, `${run.id}.log`), lines.join('\n'))
+    const taskFiles = new Set(taskHistory(run).map((attempt) => `${attempt.id}.log`))
     const files = readdirSync(dir)
       .map((name) => ({ name, mtime: statSync(join(dir, name)).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime)
-    for (const f of files.slice(KEEP_TRANSCRIPTS)) unlinkSync(join(dir, f.name))
+    for (const f of files.slice(KEEP_TRANSCRIPTS)) {
+      if (!taskFiles.has(f.name)) unlinkSync(join(dir, f.name))
+    }
   } catch (err) {
     log.warn('handoff', 'could not save the run transcript', errText(err))
   }
 }
 
-export type HandoffPlan = { mode: 'resume' | 'compact' | 'note'; previous: Run } | null
+export type HandoffPlan = 'resume' | 'compact' | 'note' | 'provider-switch'
 
 // Only a run that left its item unfinished is worth picking up: one that hit the usage limit or
 // ended with work committed but not done. Anything else lets the next run start cold.
-export function planHandoff(cfg: Config): HandoffPlan {
-  const previous = listRuns().find((r) => r.status !== 'running')
-  if (!previous || (previous.status !== 'limit' && previous.status !== 'partial')) return null
-  if (previous.repoPath && previous.repoPath !== cfg.repoPath) return null
-  if (cfg.handoff === 'note') return { mode: 'note', previous }
-  // A session can only be continued by the agent that started it; otherwise a note still helps.
-  const sameAgent = (previous.agent ?? 'claude') === cfg.agent
-  return previous.sessionId && sameAgent ? { mode: cfg.handoff, previous } : { mode: 'note', previous }
+export function planHandoff(cfg: Config, previous: Run): HandoffPlan {
+  if ((previous.agent ?? 'claude') !== cfg.agent) return 'provider-switch'
+  return previous.sessionId ? cfg.handoff : 'note'
 }
 
 function runCli(cfg: Config, kind: Config['agent'], args: string[], input: string): Promise<{ code: number | null; out: string; err: string }> {
@@ -64,6 +63,7 @@ function runCli(cfg: Config, kind: Config['agent'], args: string[], input: strin
       clearTimeout(timer)
       resolve({ code, out, err })
     })
+    child.stdin.on('error', reject)
     child.stdin.end(input)
   })
 }
@@ -99,29 +99,33 @@ function writerArgs(cfg: Config, outFile: string): string[] {
 
 async function callWriter(cfg: Config, prompt: string): Promise<string> {
   const outFile = join(tmpdir(), `agentic-handoff-${randomUUID()}.md`)
-  const { code, out, err } = await runCli(cfg, cfg.handoffAgent, writerArgs(cfg, outFile), prompt)
-  let text = out
-  if (cfg.handoffAgent === 'codex' && existsSync(outFile)) {
-    text = readFileSync(outFile, 'utf-8')
-    unlinkSync(outFile)
+  try {
+    const { code, out, err } = await runCli(cfg, cfg.handoffAgent, writerArgs(cfg, outFile), prompt)
+    const text = cfg.handoffAgent === 'codex' && existsSync(outFile) ? readFileSync(outFile, 'utf-8') : out
+    if (code === 0 && text.trim()) return text.trim()
+    throw new Error(`exit ${code ?? '?'}: ${(err || out).trim().slice(-600)}`)
+  } finally {
+    if (existsSync(outFile)) unlinkSync(outFile)
   }
-  if (code === 0 && text.trim()) return text.trim()
-  throw new Error(`exit ${code ?? '?'}: ${(err || out).trim().slice(-600)}`)
 }
 
-export async function writeHandoffNote(cfg: Config, previous: Run): Promise<string> {
-  let transcript = ''
-  try {
-    transcript = readFileSync(join(transcriptDir(), `${previous.id}.log`), 'utf-8').slice(-TRANSCRIPT_TAIL)
-  } catch {
-    transcript = '(no transcript was kept for this run)'
-  }
-  const repo = await workingState(cfg.repoPath)
+export async function writeHandoffNote(cfg: Config, previous: Run, switching: boolean): Promise<string> {
+  const attempts = taskHistory(previous).reverse()
+  const notes = attempts.map((run) => {
+    const path = join(transcriptDir(), `${run.id}.log`)
+    return { run, path, available: existsSync(path) }
+  })
+  const tails = notes.slice(-3).map(({ run, path }) => {
+    try { return `${run.agent ?? 'claude'}: ${readFileSync(path, 'utf-8').slice(-TRANSCRIPT_TAIL / Math.min(notes.length, 3))}` }
+    catch { return '(no transcript was kept for this attempt)' }
+  })
+  const item = [...attempts].reverse().find((run) => run.item)?.item
+  const commits = attempts.flatMap((run) => run.commitSubjects)
   const facts = [
-    `Run: ${previous.label}, ended as ${previous.status}${previous.item ? `, item ${previous.item}` : ''}`,
-    `Commits made during the run:\n${previous.commitSubjects.join('\n') || '(none)'}`,
+    `Run: ${previous.label}, ended as ${previous.status}${item ? `, item ${item}` : ''}`,
+    `Commits made on this task:\n${[...new Set(commits)].join('\n') || '(none)'}`,
     `The run's final message:\n${previous.summary?.trim() || '(none)'}`,
-    repo
+    await workingState(cfg.repoPath)
   ].join('\n\n')
 
   const prompt = `You write a handoff note for the next session of an unattended coding agent. The previous
@@ -139,15 +143,24 @@ ${facts}
 
 # Transcript tail
 
-${transcript}`
+${tails.join('\n\n')}`
 
   let note: string
+  const settings = cfg.providers[cfg.agent]
+  const model = settings.handoffModel || (cfg.agent === 'claude' ? 'haiku' :
+    codexModels().find(({ id }) => /(?:^|[-_])(?:luna|mini|nano)(?:[-_]|$)/i.test(id))?.id)
+  const writer = { ...cfg, handoffAgent: cfg.agent, handoffModel: model ?? '', handoffEffort: settings.handoffEffort }
   try {
-    note = await callWriter(cfg, prompt)
-    log.info('handoff', `handoff note written by ${cfg.handoffAgent} (${cfg.handoffModel || 'default model'})`, note)
+    if (!model) throw new Error('No lightweight handoff model is configured or available.')
+    note = await callWriter(writer, prompt)
+    log.info('handoff', `handoff note written by ${writer.handoffAgent} (${writer.handoffModel || 'default model'})`, note)
   } catch (err) {
     log.warn('handoff', 'the handoff writer failed, passing on the raw facts instead', errText(err))
     note = facts
+  }
+  if (switching) {
+    const transcripts = notes.filter((entry) => entry.available).map(({ run, path }) => `- ${run.agent ?? 'claude'} (${run.status}): ${path}`).join('\n')
+    return `${note}\n\n## Repository and task state\n\n${facts}\n\n## Full saved transcripts\n\n${transcripts || '(none)'}`
   }
   try {
     const dir = join(cfg.repoPath, '.agentic-scheduler')
@@ -157,4 +170,24 @@ ${transcript}`
     log.debug('handoff', 'could not keep a copy of the note', errText(err))
   }
   return note
+}
+
+export function temporaryHandoff(note: string): { path: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'agentic-handoff-'))
+  const path = join(dir, 'handoff.md')
+  const cleanup = (): void => {
+    try {
+      if (existsSync(path)) unlinkSync(path)
+      rmdirSync(dir)
+    } catch (err) {
+      log.debug('handoff', 'could not remove the temporary handoff', errText(err))
+    }
+  }
+  try {
+    writeFileSync(path, note, { mode: 0o600 })
+    return { path, cleanup }
+  } catch (err) {
+    cleanup()
+    throw err
+  }
 }

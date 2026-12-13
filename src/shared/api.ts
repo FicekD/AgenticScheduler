@@ -8,7 +8,7 @@ import type {
   PlannerState,
   PreflightResult,
   ReportFile,
-  UsageSnapshot,
+  ProviderHealthMap,
   Run,
   RunEvent
 } from './types'
@@ -36,9 +36,9 @@ export interface Api {
   lastPreflight(): Promise<{ result: PreflightResult | null; reportsDir: string }>
   runPreflight(): Promise<PreflightResult>
   mcpInfo(): Promise<McpInfo>
-  getUsage(): Promise<UsageSnapshot | null>
-  refreshUsage(): Promise<UsageSnapshot | null>
-  onUsageChanged(cb: (usage: UsageSnapshot) => void): () => void
+  getUsage(): Promise<ProviderHealthMap>
+  refreshUsage(all?: boolean): Promise<ProviderHealthMap>
+  onUsageChanged(cb: () => void): () => void
 
   getPlanner(): Promise<PlannerState>
   sendToPlanner(text: string): Promise<PlannerState>

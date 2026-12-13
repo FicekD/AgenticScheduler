@@ -8,10 +8,11 @@ interface Props {
   kind: AgentKind
   model: string
   effort: string | null
-  onModel: (id: string) => void
+  onModel: (id: string, effort: string | null) => void
   onEffort: (effort: string | null) => void
   disabled?: boolean
   allowDefault?: boolean // an empty model leaves the choice to the CLI
+  defaultModelLabel?: string
   labels?: [string, string]
 }
 
@@ -25,6 +26,7 @@ export default function ModelFields({
   onEffort,
   disabled,
   allowDefault,
+  defaultModelLabel = "The CLI's default",
   labels = ['Model', 'Reasoning effort']
 }: Props): JSX.Element {
   const models = info?.models ?? []
@@ -39,26 +41,25 @@ export default function ModelFields({
   const efforts = model ? (selected?.efforts ?? []) : customEfforts
 
   const pickModel = (id: string): void => {
-    onModel(id)
     const next = options.find((m) => m.id === id)?.efforts ?? customEfforts
-    if (effort && !next.includes(effort)) onEffort(null)
+    onModel(id, effort && next.includes(effort) ? effort : null)
   }
 
   return (
     <>
-      <div>
-        <div className={label}>{labels[0]}</div>
-        {models.length === 0 && info?.available ? (
+      <label className="min-w-0">
+        <span className={`${label} block truncate leading-4`} title={labels[0]}>{labels[0]}</span>
+        {models.length === 0 ? (
           <input
             className={`${field} mt-1`}
             value={model}
             disabled={disabled}
-            onChange={(e) => onModel(e.target.value)}
-            placeholder={allowDefault ? "the CLI's default" : 'model name'}
+            onChange={(e) => onModel(e.target.value, effort)}
+            placeholder={allowDefault ? defaultModelLabel : 'model name'}
           />
         ) : (
           <select className={`${field} select-field mt-1`} value={model} disabled={disabled} onChange={(e) => pickModel(e.target.value)}>
-            {allowDefault && <option value="">The CLI's default</option>}
+            {allowDefault && <option value="">{defaultModelLabel}</option>}
             {options.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -66,10 +67,10 @@ export default function ModelFields({
             ))}
           </select>
         )}
-        {info?.note && info.available && <div className="mt-1 text-xs text-amber-400">{info.note}</div>}
-      </div>
-      <div>
-        <div className={label}>{labels[1]}</div>
+        {info?.note && info.available && <span className="mt-1 block text-xs text-amber-400">{info.note}</span>}
+      </label>
+      <label className="min-w-0">
+        <span className={`${label} block truncate leading-4`} title={labels[1]}>{labels[1]}</span>
         <select
           className={`${field} select-field mt-1`}
           value={effort ?? ''}
@@ -84,7 +85,7 @@ export default function ModelFields({
             </option>
           ))}
         </select>
-      </div>
+      </label>
     </>
   )
 }

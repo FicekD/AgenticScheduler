@@ -12,7 +12,7 @@ import type {
   Run,
   RunEvent,
   ReportFile,
-  UsageSnapshot
+  ProviderHealthMap
 } from '../shared/types'
 
 const api: Api = {
@@ -42,10 +42,10 @@ const api: Api = {
     ipcRenderer.invoke('preflight:last'),
   runPreflight: (): Promise<PreflightResult> => ipcRenderer.invoke('preflight:run'),
   mcpInfo: (): Promise<McpInfo> => ipcRenderer.invoke('mcp:info'),
-  getUsage: (): Promise<UsageSnapshot | null> => ipcRenderer.invoke('usage:get'),
-  refreshUsage: (): Promise<UsageSnapshot | null> => ipcRenderer.invoke('usage:refresh'),
-  onUsageChanged: (cb: (usage: UsageSnapshot) => void): (() => void) => {
-    const h = (_e: unknown, usage: UsageSnapshot): void => cb(usage)
+  getUsage: (): Promise<ProviderHealthMap> => ipcRenderer.invoke('usage:get'),
+  refreshUsage: (all?: boolean): Promise<ProviderHealthMap> => ipcRenderer.invoke('usage:refresh', all),
+  onUsageChanged: (cb: () => void): (() => void) => {
+    const h = (): void => cb()
     ipcRenderer.on('usage:changed', h)
     return () => ipcRenderer.removeListener('usage:changed', h)
   },

@@ -18,6 +18,32 @@ export interface DailyWindow {
 
 export type AgentKind = 'claude' | 'codex'
 
+export interface ProviderEntry {
+  agent: AgentKind
+  model: string
+  reasoningEffort: string | null
+}
+
+export interface ProviderSettings {
+  handoffModel: string
+  handoffEffort: string | null
+}
+
+export interface UsageThresholds {
+  fiveHour: number | null // percent used; null disables the threshold
+  weekly: number | null
+}
+
+export interface ProviderHealth {
+  checkedAt: number
+  available: boolean | null
+  signedIn: boolean | null
+  warning: string | null
+  usage: UsageSnapshot | null
+}
+
+export type ProviderHealthMap = Partial<Record<AgentKind, ProviderHealth>>
+
 // note: a cheap model writes a handoff note from the interrupted run, the next prompt carries it.
 // resume: continue the interrupted session. compact: compact that session first, then continue it.
 export type HandoffMode = 'note' | 'resume' | 'compact'
@@ -41,14 +67,14 @@ export interface AgentInfo {
   note: string | null // why the model list is empty / how to fix it
 }
 
-export interface Config {
+export interface Config extends ProviderEntry {
   configVersion: number
   repoPath: string
-  agent: AgentKind
   claudePath: string
   codexPath: string
-  model: string
-  reasoningEffort: string | null // null = let the agent pick
+  providerSequence: ProviderEntry[]
+  providers: Record<AgentKind, ProviderSettings>
+  usageThresholds: UsageThresholds
   reportsDir: string // relative to repo
   planPath: string // relative to repo
   autoGitignorePlanDirectory: boolean // write * to <plan directory>/.gitignore
@@ -67,6 +93,11 @@ export interface Config {
   uiScale: number // 75 | 100 | 125
   theme: string // accent theme key: teal | red | amber | violet | slate | green
   apiPort: number // local HTTP API on 127.0.0.1, 0 turns it off
+}
+
+export type ConfigPatch = Omit<Partial<Config>, 'providers' | 'usageThresholds'> & {
+  providers?: Partial<Record<AgentKind, Partial<ProviderSettings>>>
+  usageThresholds?: Partial<UsageThresholds>
 }
 
 // What Claude Code last reported about the subscription's usage windows.
@@ -107,6 +138,7 @@ export interface Campaign {
   until: number // epoch ms, no run starts after this
   maxRuns: number | null
   nextAt: number | null // when the next run is due
+  waitingReason?: string | null
   failures: number // consecutive runs that errored or made no progress
   preflightFailures: number // consecutive failed preflight commands
   runs: number
@@ -121,6 +153,13 @@ export interface Run {
   label: string
   repoPath?: string
   agent?: AgentKind
+  model?: string
+  reasoningEffort?: string | null
+  providerPath?: string
+  taskId?: string
+  manual?: boolean
+  didWork?: boolean
+  providerFailure?: 'login' | 'cli' | 'entry' | null
   startedAt: number
   endedAt: number | null
   status: RunStatus
@@ -133,7 +172,7 @@ export interface Run {
   item: string | null
   commits: number | null
   commitSubjects: string[]
-  handoff: 'resumed' | 'compacted' | 'note' | null // how this run picked up the previous one
+  handoff: 'resumed' | 'compacted' | 'note' | 'provider-switch' | null
   costUsd: number | null
   numTurns: number | null
   error: string | null

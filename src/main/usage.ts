@@ -1,6 +1,7 @@
-import { spawn } from 'child_process'
-import type { Config, UsageSnapshot } from '../shared/types'
+import { execFile, spawn } from 'child_process'
+import type { AgentKind, Config, ProviderHealth, ProviderHealthMap, UsageSnapshot } from '../shared/types'
 import { resolveBin, shellQuote } from './agents'
+import { readCodexUsage } from './agents/codexUsage'
 import { killTree } from './proc'
 import { sendToUi } from './ui'
 import { errText, log } from './log'
@@ -8,19 +9,24 @@ import { errText, log } from './log'
 const POLL = 5 * 60_000
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
-let snapshot: UsageSnapshot | null = null
 let timer: NodeJS.Timeout | null = null
-let pending: Promise<UsageSnapshot | null> | null = null
+const health = new Map<string, ProviderHealth>()
+const pending = new Map<string, Promise<ProviderHealth>>()
 
-export function getUsage(): UsageSnapshot | null {
-  return snapshot
+function keyFor(agent: AgentKind, cfg: Config): string {
+  return `${agent}:${resolveBin(agent, cfg)}`
+}
+
+export function getUsage(cfg: Config): ProviderHealthMap {
+  return { claude: health.get(keyFor('claude', cfg)), codex: health.get(keyFor('codex', cfg)) }
 }
 
 // "resets Dec 1, 1:40am (Europe/Prague)" or "resets 9pm": the next such moment in local time.
-function parseReset(text: string): number | null {
-  const m = /resets\s+(?:([a-z]{3})[a-z]*\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i.exec(text)
+export function parseReset(text: string): number | null {
+  const m = /(?:resets?(?: at)?|try again at)\s+(?:([a-z]{3})[a-z]*\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i.exec(text)
   if (!m) return null
   const hour = (Number(m[3]) % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0)
+  if (Number(m[3]) < 1 || Number(m[3]) > 12 || Number(m[4] ?? 0) > 59) return null
   const now = new Date()
   const d = new Date(now)
   if (m[1]) {
@@ -42,7 +48,7 @@ function parseWindow(text: string, label: RegExp): { used: number | null; resets
   return { used: pct ? Number(pct[1]) / 100 : null, resetsAt: line ? parseReset(line) : null }
 }
 
-// Claude Code answers /usage locally from the account's usage endpoint, without a model call.
+// In print mode /usage can return session costs instead of subscription windows.
 function askClaude(cfg: Config): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(shellQuote(resolveBin('claude', cfg)), ['-p', '--output-format', 'json', '--no-session-persistence'], {
@@ -51,7 +57,7 @@ function askClaude(cfg: Config): Promise<string> {
     })
     let out = ''
     child.stdout.setEncoding('utf-8').on('data', (c: string) => (out += c))
-    const t = setTimeout(() => killTree(child), 60_000)
+    const t = setTimeout(() => killTree(child), 15_000)
     child.on('error', (e) => {
       clearTimeout(t)
       reject(e)
@@ -66,36 +72,103 @@ function askClaude(cfg: Config): Promise<string> {
         reject(new Error(`unexpected /usage output: ${out.slice(-300)}`))
       }
     })
+    child.stdin.on('error', reject)
     child.stdin.end('/usage')
   })
 }
 
-export function refreshUsage(cfg: Config): Promise<UsageSnapshot | null> {
-  pending ??= askClaude(cfg)
-    .then((text) => {
-      const five = parseWindow(text, /current session/i)
-      const allModels = parseWindow(text, /current week \(all models\)/i)
-      const week = allModels.used != null ? allModels : parseWindow(text, /current week/i)
-      if (five.used == null && week.used == null) throw new Error(`no usage figures in: ${text.slice(0, 300)}`)
-      snapshot = {
+async function readClaudeUsage(cfg: Config): Promise<UsageSnapshot | null> {
+  try {
+    const output = await askClaude(cfg)
+    if (/showing last-known usage/i.test(output)) return null
+    const five = parseWindow(output, /current session/i)
+    const all = parseWindow(output, /current week \(all models\)/i)
+    const week = all.used != null ? all : parseWindow(output, /current week/i)
+    if (five.used != null || week.used != null) {
+      return {
         at: Date.now(),
         fiveHour: five.used,
         fiveHourResetsAt: five.resetsAt,
         sevenDay: week.used,
         sevenDayResetsAt: week.resetsAt
       }
-      log.debug('usage', `session ${five.used ?? '?'}, week ${week.used ?? '?'}`)
-      sendToUi('usage:changed', snapshot)
-      return snapshot
+    }
+  } catch (err) {
+    log.debug('usage', 'could not read Claude Code usage', errText(err))
+  }
+  return null
+}
+
+function checkLogin(agent: AgentKind, bin: string): Promise<Pick<ProviderHealth, 'available' | 'signedIn'>> {
+  const args = agent === 'claude' ? ['auth', 'status'] : ['login', 'status']
+  return new Promise((resolve) => {
+    execFile(shellQuote(bin), args, { shell: true, windowsHide: true, timeout: 10_000 }, (err, stdout, stderr) => {
+      const output = `${stdout}\n${stderr}`
+      if (err?.code === 'ENOENT' || err?.code === 127 || /not recognized as an internal|command not found|: not found/i.test(output)) {
+        resolve({ available: false, signedIn: null })
+      } else if (agent === 'claude') {
+        let loggedIn: boolean | null = null
+        try {
+          const parsed = JSON.parse(stdout)
+          if (typeof parsed.loggedIn === 'boolean') loggedIn = parsed.loggedIn
+        } catch { /* Older Claude versions may not support auth status. */ }
+        resolve({ available: err?.killed ? null : true, signedIn: loggedIn })
+      } else {
+        const signedIn = /not logged in/i.test(output) ? false : !err ? true : null
+        resolve({ available: err?.killed ? null : true, signedIn })
+      }
     })
-    .catch((err) => {
-      log.warn('usage', 'could not read the usage from Claude Code', errText(err))
-      return snapshot
-    })
-    .finally(() => {
-      pending = null
-    })
-  return pending
+  })
+}
+
+export function refreshProvider(cfg: Config, agent: AgentKind, force = false): Promise<ProviderHealth> {
+  const key = keyFor(agent, cfg)
+  const current = health.get(key)
+  const now = Date.now()
+  const resetPassed = [current?.usage?.fiveHourResetsAt, current?.usage?.sevenDayResetsAt]
+    .some((reset) => reset != null && reset <= now && reset > (current?.usage?.at ?? 0))
+  if (pending.has(key)) return pending.get(key)!
+  if (!force && current && now - current.checkedAt < POLL && !resetPassed) return Promise.resolve(current)
+  const bin = resolveBin(agent, cfg)
+  const request = checkLogin(agent, bin).then(async (login): Promise<ProviderHealth> => {
+    const label = agent === 'claude' ? 'Claude Code' : 'Codex'
+    let usage: UsageSnapshot | null = null
+    if (login.available !== false) {
+      if (agent === 'claude') usage = await readClaudeUsage(cfg)
+      else if (login.signedIn !== false) usage = await readCodexUsage(bin)
+    }
+    const signedIn = usage ? true : login.signedIn
+    const warning = login.available === false ? `${label} CLI unavailable` :
+      signedIn === false ? `${label} CLI reports no sign-in` :
+      usage ? null : 'Usage unavailable'
+    const updated = health.get(key)
+    if (updated && updated !== current) return updated
+    const snapshot = { ...login, signedIn, checkedAt: Date.now(), warning, usage }
+    health.set(key, snapshot)
+    sendToUi('usage:changed')
+    return snapshot
+  }).finally(() => pending.delete(key))
+  pending.set(key, request)
+  return request
+}
+
+export function warnProvider(cfg: Config, agent: AgentKind, failure: 'login' | 'cli'): void {
+  const key = keyFor(agent, cfg)
+  const label = agent === 'claude' ? 'Claude Code' : 'Codex'
+  health.set(key, {
+    checkedAt: Date.now(),
+    available: failure === 'cli' ? false : true,
+    signedIn: failure === 'login' ? false : null,
+    usage: null,
+    warning: failure === 'login' ? `${label} needs you to sign in again` : `${label} CLI unavailable`
+  })
+  sendToUi('usage:changed')
+}
+
+export async function refreshUsage(cfg: Config, force = false, all = false): Promise<ProviderHealthMap> {
+  const agents = all ? ['claude', 'codex'] as const : [...new Set(cfg.providerSequence.map((entry) => entry.agent))]
+  await Promise.all(agents.map((agent) => refreshProvider(cfg, agent, force)))
+  return getUsage(cfg)
 }
 
 export function startUsagePolling(config: () => Config): void {

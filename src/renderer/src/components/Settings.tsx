@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Save } from 'lucide-react'
 import type { AgentInfo, Config } from '@shared/types'
 import { useStore } from '../store'
@@ -12,13 +12,11 @@ import McpCard from './settings/McpCard'
 import AppearanceCard from './settings/AppearanceCard'
 
 export default function Settings(): JSX.Element {
-  const { config, saveConfig } = useStore()
-  const [draft, setDraft] = useState<Config | null>(config)
+  const { config, saveConfig, setUsage } = useStore()
+  const [changes, setChanges] = useState<Partial<Config>>({})
   const [saved, setSaved] = useState(false)
   const [agents, setAgents] = useState<AgentInfo[] | null>(null)
   const [detecting, setDetecting] = useState(false)
-
-  useEffect(() => setDraft((prev) => prev ?? config), [config])
 
   const detect = useCallback(async (force: boolean): Promise<void> => {
     setDetecting(true)
@@ -31,37 +29,34 @@ export default function Settings(): JSX.Element {
 
   useEffect(() => void detect(false), [detect])
 
-  // The repository and the daily window are changed elsewhere, so a save from here keeps their
-  // current values instead of the ones this draft started with.
   const persist = useCallback(
-    (d: Config): Promise<void> => {
+    async (patch: Partial<Config>): Promise<void> => {
       const current = useStore.getState().config
-      return saveConfig(current ? { ...d, repoPath: current.repoPath, daily: current.daily } : d)
+      if (!current || Object.keys(patch).length === 0) return
+      await saveConfig({ ...current, ...patch })
+      setChanges((pending) => Object.fromEntries(
+        Object.entries(pending).filter(([key, value]) => patch[key as keyof Config] !== value)
+      ))
     },
     [saveConfig]
   )
 
-  // Persist every change automatically so settings survive between runs.
-  const firstPass = useRef(true)
   useEffect(() => {
-    if (!draft) return
-    if (firstPass.current) {
-      firstPass.current = false
-      return
-    }
-    const t = setTimeout(() => void persist(draft), 500)
+    if (Object.keys(changes).length === 0) return
+    const t = setTimeout(() => void persist(changes), 500)
     return () => clearTimeout(t)
-  }, [draft])
+  }, [changes, persist])
 
-  if (!draft) return <div className="p-6 text-zinc-500">Loading your settings…</div>
+  if (!config) return <div className="p-6 text-zinc-500">Loading your settings…</div>
+  const draft = { ...config, ...changes }
 
   const update = (patch: Partial<Config>): void => {
-    setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+    setChanges((prev) => ({ ...prev, ...patch }))
     setSaved(false)
   }
 
   const save = async (): Promise<void> => {
-    await persist(draft)
+    await persist(changes)
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
   }
@@ -92,7 +87,10 @@ export default function Settings(): JSX.Element {
 
       <div className="min-h-0 flex-1 overflow-auto px-6 pb-6">
         <div className="grid grid-cols-3 gap-4">
-          <AgentCard draft={draft} update={update} agents={agents} detecting={detecting} detect={detect} />
+          <AgentCard draft={draft} update={update} agents={agents} detecting={detecting} detect={async () => {
+            await persist(changes)
+            await Promise.all([detect(true), window.api.refreshUsage(true).then(setUsage)])
+          }} />
           <ProjectCard draft={draft} update={update} />
           <HandoffCard draft={draft} update={update} agents={agents} />
           <BranchesCard draft={draft} update={update} />

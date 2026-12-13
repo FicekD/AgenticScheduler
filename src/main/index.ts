@@ -1,11 +1,11 @@
 import { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, shell } from 'electron'
 import { join } from 'path'
 import { readdirSync, statSync, existsSync } from 'fs'
-import type { Config, LogLevel } from '../shared/types'
-import { loadConfig, saveConfig } from './config'
+import type { Config, ConfigPatch, LogLevel } from '../shared/types'
+import { loadConfig, mergeConfig, saveConfig } from './config'
 import { listRuns, updateRun } from './store'
 import { runOrchestrator, cancelRun, isBusy, onRunFinished, PreflightError } from './runner'
-import { getCampaign, initCampaign, startCampaign, stopCampaign } from './campaign'
+import { getCampaign, initCampaign, recheckCampaignProviders, startCampaign, stopCampaign } from './campaign'
 import { lastPreflight, reportsPath, runPreflight } from './preflight'
 import { startMcp, mcpInfo } from './mcp'
 import { ensurePlanFile, listReports, readPlan, readReport, writePlan } from './plan'
@@ -15,8 +15,8 @@ import { loadWindowState, trackWindowState } from './windowState'
 import { ensurePlanDirectoryIgnored } from './repo'
 import { detectAgents } from './agents'
 import { clearLogs, errText, listLogs, log, logFilePath } from './log'
-import { ICON_PATH } from './ui'
-import { getUsage, refreshUsage, startUsagePolling } from './usage'
+import { ICON_PATH, notify } from './ui'
+import { getUsage, refreshProvider, refreshUsage, startUsagePolling } from './usage'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -128,9 +128,10 @@ function createTray(): void {
       label: 'Run now',
       click: () => {
         if (isBusy()) return
-        runOrchestrator(config, 'Manual (tray)', null).catch((err) =>
+        runOrchestrator(config, 'Manual (tray)', null, { manual: true }).catch((err) => {
           log.warn('app', 'the tray could not start a run', errText(err))
-        )
+          notify('Could not start the task', err instanceof Error ? err.message : String(err))
+        })
       }
     },
     { type: 'separator' },
@@ -148,16 +149,23 @@ function createTray(): void {
 
 const mcpDeps = {
   getConfig: (): Config => config,
-  updateConfig: (patch: Partial<Config>): Config => applyConfig({ ...config, ...patch })
+  updateConfig: (patch: ConfigPatch): Config => applyConfig(mergeConfig(config, patch))
 }
 
 function applyConfig(next: Config): Config {
   if (next.repoPath !== config.repoPath && (isBusy() || getCampaign()?.active)) {
     throw new Error('The repository can only change while no run is going and continuous mode is stopped.')
   }
-  const port = config.apiPort
+  const previous = config
   config = saveConfig(next)
-  if (config.apiPort !== port) startMcp(config.apiPort, mcpDeps)
+  if (config.apiPort !== previous.apiPort) startMcp(config.apiPort, mcpDeps)
+  if (config.claudePath !== previous.claudePath || config.codexPath !== previous.codexPath ||
+      JSON.stringify(config.providerSequence) !== JSON.stringify(previous.providerSequence) ||
+      JSON.stringify(config.usageThresholds) !== JSON.stringify(previous.usageThresholds) ||
+      JSON.stringify(config.providers) !== JSON.stringify(previous.providers)) {
+    void refreshUsage(config)
+    recheckCampaignProviders()
+  }
   ensurePlanFile(config)
   ensurePlanDirectoryIgnored(config)
   applySchedule(() => config)
@@ -218,8 +226,12 @@ function registerIpc(): void {
     return resetPlanner()
   })
   ipcMain.handle('mcp:info', () => mcpInfo())
-  ipcMain.handle('usage:get', () => getUsage())
-  ipcMain.handle('usage:refresh', () => refreshUsage(config))
+  ipcMain.handle('usage:get', () => getUsage(config))
+  ipcMain.handle('usage:refresh', async (_e, all?: boolean) => {
+    const status = await refreshUsage(config, true, all)
+    recheckCampaignProviders()
+    return status
+  })
 
   ipcMain.handle('agents:detect', (_e, force?: boolean) => detectAgents(config, force ?? false))
   ipcMain.handle('config:get', () => config)
@@ -239,7 +251,7 @@ function registerIpc(): void {
   ipcMain.handle('runs:runNow', async (_e, label?: string) => {
     if (isBusy()) return { ok: false, error: 'A run is already active.' }
     try {
-      const run = await runOrchestrator(config, label || 'Manual', null)
+      const run = await runOrchestrator(config, label || 'Manual', null, { manual: true })
       return { ok: true, run }
     } catch (err: any) {
       const error = err instanceof PreflightError ? `${err.message}
@@ -287,7 +299,11 @@ function start(): void {
   applySchedule(() => config, true)
   loadPlanner()
   startUsagePolling(() => config)
-  onRunFinished(() => void refreshUsage(config))
+  onRunFinished((run) => {
+    if (run.agent && run.providerFailure !== 'cli' && run.providerFailure !== 'login') {
+      void refreshProvider(config, run.agent, true)
+    }
+  })
   startMcp(config.apiPort, mcpDeps)
   void detectAgents(config)
 

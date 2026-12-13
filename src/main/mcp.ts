@@ -6,20 +6,20 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
-import type { Config, McpInfo } from '../shared/types'
+import type { Config, ConfigPatch, McpInfo } from '../shared/types'
 import { listRuns } from './store'
 import { activeRunId, cancelRun, isBusy, PreflightError, runOrchestrator } from './runner'
 import { lastPreflight, reportsPath, runPreflight } from './preflight'
 import { nextOccurrence } from './scheduler'
 import { getCampaign, startCampaign, stopCampaign } from './campaign'
 import { listReports, readPlan, readReport, writePlan } from './plan'
-import { getUsage } from './usage'
+import { getUsage, refreshUsage } from './usage'
 import { detectAgents } from './agents'
 import { listLogs, errText, log } from './log'
 
 export interface McpDeps {
   getConfig: () => Config
-  updateConfig: (patch: Partial<Config>) => Config
+  updateConfig: (patch: ConfigPatch) => Config
 }
 
 let server: Server | null = null
@@ -62,6 +62,12 @@ const json = (data: unknown): { content: Array<{ type: 'text'; text: string }> }
   content: [{ type: 'text', text: JSON.stringify(data ?? null, null, 2) }]
 })
 
+const threshold = z.number().min(0).max(100).nullable().describe('Percent used. Null disables the threshold.')
+const providerOptions = z.object({
+  handoffModel: z.string(),
+  handoffEffort: z.string().nullable()
+}).strict().partial()
+
 const configPatch = z
   .object({
     repoPath: z.string(),
@@ -70,6 +76,14 @@ const configPatch = z
     codexPath: z.string(),
     model: z.string(),
     reasoningEffort: z.string().nullable(),
+    providerSequence: z.array(z.object({
+      agent: z.enum(['claude', 'codex']),
+      model: z.string(),
+      reasoningEffort: z.string().nullable().default(null)
+    }).strict()).min(1).describe('Ordered from most to least preferred. Replaces the whole sequence.'),
+    providers: z.object({ claude: providerOptions, codex: providerOptions }).strict().partial(),
+    usageThresholds: z.object({ fiveHour: threshold, weekly: threshold }).strict().partial()
+      .describe('New-task usage caps applied equally to Claude Code and Codex.'),
     reportsDir: z.string().describe('relative to the repository'),
     planPath: z.string().describe('relative to the repository'),
     autoGitignorePlanDirectory: z.boolean().describe('write * to a .gitignore beside the plan file'),
@@ -103,11 +117,13 @@ function buildServer(deps: McpDeps): McpServer {
     async () => {
       const runs = listRuns()
       const id = activeRunId()
+      const providers = getUsage(cfg())
       return json({
         busy: isBusy(),
         activeRun: id ? (runs.find((r) => r.id === id) ?? null) : null,
         campaign: getCampaign(),
-        usage: getUsage() ?? runs.find((r) => r.rateLimit)?.rateLimit ?? null,
+        usage: providers[cfg().agent]?.usage ?? null,
+        providers,
         reportsDir: reportsPath(cfg()),
         preflight: lastPreflight(),
         daily: { ...cfg().daily, nextStart: cfg().daily.enabled ? nextOccurrence(cfg().daily.start) : null }
@@ -120,17 +136,24 @@ function buildServer(deps: McpDeps): McpServer {
   mcp.registerTool(
     'update_config',
     { description: 'Change some settings. Only the given keys change.', inputSchema: { patch: configPatch } },
-    async ({ patch }) => json(deps.updateConfig(patch as Partial<Config>))
+    async ({ patch }) => json(deps.updateConfig(patch))
   )
 
   mcp.registerTool(
     'list_agents',
     {
-      description: 'The installed agent CLIs with their models and reasoning effort levels.',
+      description: 'Agent CLIs with their models, reasoning effort levels, login status and usage.',
       inputSchema: { refresh: z.boolean().optional().describe('detect again instead of using the cached result') },
       annotations: readOnly
     },
-    async ({ refresh }) => json(await detectAgents(cfg(), refresh ?? false))
+    async ({ refresh }) => {
+      const config = cfg()
+      const [agents, health] = await Promise.all([
+        detectAgents(config, refresh ?? false),
+        refreshUsage(config, refresh ?? false, true)
+      ])
+      return json(agents.map((agent) => ({ ...agent, health: health[agent.kind] ?? null })))
+    }
   )
 
   mcp.registerTool(
@@ -145,11 +168,11 @@ function buildServer(deps: McpDeps): McpServer {
 
   mcp.registerTool(
     'start_run',
-    { description: 'Start one run now, outside continuous mode. Fails when a run is active or the preflight fails.', inputSchema: { label: z.string().optional() } },
+    { description: 'Start one task and return its first attempt. Follow it in list_runs by taskId. Provider switches and partial continuations can add attempts.', inputSchema: { label: z.string().optional() } },
     async ({ label }) => {
       if (isBusy()) throw new Error('A run is already active.')
       try {
-        return json(await runOrchestrator(cfg(), label || 'MCP', null))
+        return json(await runOrchestrator(cfg(), label || 'MCP', null, { manual: true }))
       } catch (err) {
         if (err instanceof PreflightError) throw new Error(`${err.result.message} ${err.result.output}`.trim())
         throw err
@@ -175,7 +198,7 @@ function buildServer(deps: McpDeps): McpServer {
       inputSchema: {
         until: z.string().optional().describe('ISO time or epoch milliseconds after which no run starts'),
         duration: z.string().optional().describe('how long from now, like "90m", "10h" or "2d"'),
-        maxRuns: z.number().int().positive().optional()
+        maxRuns: z.number().int().positive().optional().describe('Maximum completed or blocked tasks. Provider attempts share the same task.')
       }
     },
     async ({ until, duration, maxRuns }) => {

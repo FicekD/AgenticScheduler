@@ -130,6 +130,57 @@ select.select-field option:checked {
   color: rgb(var(--accent-light));
 }
 
+@supports (appearance: base-select) {
+  select.select-field,
+  select.select-field::picker(select) {
+    appearance: base-select;
+  }
+  select.select-field {
+    min-width: 0;
+    background-image: none;
+    padding-right: 0.75rem;
+  }
+  select.select-field::picker-icon {
+    color: #a1a1aa;
+    transition: rotate 0.15s ease;
+  }
+  select.select-field:open::picker-icon {
+    rotate: 180deg;
+  }
+  select.select-field::picker(select) {
+    max-height: min(20rem, 55vh);
+    margin-block: 0.25rem;
+    padding: 0.25rem;
+    border: 1px solid #ffffff24;
+    border-radius: 0.625rem;
+    background: #171d1e;
+    color: #e4e4e7;
+    box-shadow: 0 12px 30px #0008;
+  }
+  select.select-field option {
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: 0.375rem;
+    font-size: 0.875rem;
+  }
+  select.select-field option:checked {
+    background: rgb(var(--accent) / 0.16);
+  }
+  select.select-field option:is(:hover, :focus-visible) {
+    background: #ffffff12;
+    outline: none;
+  }
+  select.select-field option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: rgb(var(--accent-light));
+  }
+  select.select-field:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
+
 .md {
   font-size: 0.875rem;
   line-height: 1.7;

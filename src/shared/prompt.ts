@@ -1,7 +1,10 @@
-import type { Config } from './types'
+import type { Config, Run } from './types'
 
-export const PLAN_TEMPLATE = `You are the ORCHESTRATOR for a scheduled, unattended work session running on a rate-limited
-subscription. If possible, you delegate parallelizable work to weaker subagents.
+const SESSION_INTRO = `You are the orchestrator for a scheduled, unattended work session running on a rate-limited subscription.`
+const WORK_STEP = `3. Work through the target point. Delegate independent work when the repository permits it and
+   your provider supports it. Commit meaningful progress so it survives an interruption.`
+
+export const PLAN_TEMPLATE = `${SESSION_INTRO}
 
 ## Context you are given
 - Working directory: the target repository.
@@ -13,9 +16,7 @@ subscription. If possible, you delegate parallelizable work to weaker subagents.
    point that has no matching report file in {{REPORTS_DIR}}.
 2. Run \`git log --oneline -30\` and inspect the working tree to see how far a previous
    (possibly interrupted) session already got on the target point. Do NOT redo committed work.
-3. Break the target point into independent tasks and spawn Sonnet subagents (Agent tool,
-   model: sonnet) to work them in parallel. Each subagent MUST commit its own work so
-   progress survives an interruption.
+${WORK_STEP}
 4. Verify the point is genuinely complete (build/tests/whatever the point demands).
 5. ONLY when the point is fully complete and verified, write {{REPORTS_DIR}}/point-<N>.md
    describing what changed, key decisions, the branch name, and what the next session should
@@ -37,8 +38,8 @@ Begin now: determine the target point and proceed.`
 export const TRACKER_TEMPLATE = `You are working unattended on this repository, launched by a scheduler while the owner is away.
 Nobody can answer questions until they return, so decide on your own and leave clear notes. Each
 session works one item from the project's tracker (an issue tracker, a Kanban board or a similar
-tool described in the repository's instructions). When it ends, the scheduler starts the next
-session, so other sessions pick up whatever you leave behind.
+tool described in the repository's instructions). The scheduler can continue an unfinished item
+in another session or with another provider.
 
 Follow the repository's own instructions (CLAUDE.md, AGENTS.md) for how to reach the tracker.
 
@@ -101,19 +102,44 @@ export function renderTemplate(cfg: Config): string {
     .trim()
 }
 
-export function renderPrompt(cfg: Config, handoffNote: string | null = null): string {
+function providerReport(cfg: Config, attempts: readonly Run[]): string {
+  const describe = ({ agent, model, reasoningEffort }: Pick<Run, 'agent' | 'model' | 'reasoningEffort'>): string => {
+    const name = agent === 'codex' ? 'Codex' : 'Claude Code'
+    return [name, model === '' ? 'CLI default model' : model, reasoningEffort ? `effort ${reasoningEffort}` : null].filter(Boolean).join(' / ')
+  }
+  const current = describe(cfg)
+  const earlier = [...new Set(attempts.map(describe))]
+  return `## Provider used
+This session is running with ${current}.${earlier.length ? ` Earlier attempts on this item used ${earlier.join(', ')}.` : ''}
+Name the provider and model in your final summary and in any item report you write.
+If you finish an item another provider started, credit both and name the provider that finished it.
+Keep the result line below in its prescribed format.`
+}
+
+export function renderPrompt(cfg: Config, handoffNote: string | null = null, attempts: readonly Run[] = []): string {
   const body = renderTemplate(cfg)
   const handoff = handoffNote
     ? `\n\n## Handoff from the previous session\nThe previous session was interrupted. These notes were written from its transcript, check them against the repository before you rely on them.\n\n${handoffNote.trim()}`
     : ''
-  return `${body}${handoff}\n\n${RESULT_FOOTER}\n`
+  return `${body}${handoff}\n\n${providerReport(cfg, attempts)}\n\n${RESULT_FOOTER}\n`
 }
 
-export function resumePrompt(reason: string): string {
+export function resumePrompt(cfg: Config, reason: string, attempts: readonly Run[]): string {
   return `The scheduler is resuming this session after it ended (${reason}). Continue the same item
 from where you stopped. Run \`git status\` and \`git log --oneline -10\` first, the working tree may
 have changed since.
 
+${providerReport(cfg, attempts)}
+
 ${RESULT_FOOTER}
 `
+}
+
+export function migratePlanTemplate(template: string): string {
+  return template
+    .replace(`You are the ORCHESTRATOR for a scheduled, unattended work session running on a rate-limited
+subscription. If possible, you delegate parallelizable work to weaker subagents.`, SESSION_INTRO)
+    .replace(`3. Break the target point into independent tasks and spawn Sonnet subagents (Agent tool,
+   model: sonnet) to work them in parallel. Each subagent MUST commit its own work so
+   progress survives an interruption.`, WORK_STEP)
 }

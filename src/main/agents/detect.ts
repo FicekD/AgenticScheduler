@@ -124,7 +124,7 @@ async function detectClaude(cfg: Config): Promise<AgentInfo> {
 }
 
 // Codex caches the models its account may use, with each model's reasoning levels.
-function codexModels(): AgentModel[] {
+export function codexModels(): AgentModel[] {
   const home = process.env['CODEX_HOME'] || join(homedir(), '.codex')
   const cachePath = join(home, 'models_cache.json')
   if (!existsSync(cachePath)) return []
@@ -172,12 +172,14 @@ async function detectCodex(cfg: Config): Promise<AgentInfo> {
   }
 }
 
-let cache: AgentInfo[] | null = null
+let cache: { paths: string; agents: AgentInfo[] } | null = null
 
 export async function detectAgents(cfg: Config, force = false): Promise<AgentInfo[]> {
-  if (cache && !force) return cache
-  cache = await Promise.all([detectClaude(cfg), detectCodex(cfg)])
-  for (const info of cache) {
+  const paths = JSON.stringify([resolveBin('claude', cfg), resolveBin('codex', cfg)])
+  if (cache?.paths === paths && !force) return cache.agents
+  const agents = await Promise.all([detectClaude(cfg), detectCodex(cfg)])
+  cache = { paths, agents }
+  for (const info of agents) {
     if (info.available) {
       log.info(
         'agents',
@@ -188,5 +190,5 @@ export async function detectAgents(cfg: Config, force = false): Promise<AgentInf
       log.warn('agents', `${info.label} not available`, info.note ?? undefined)
     }
   }
-  return cache
+  return agents
 }

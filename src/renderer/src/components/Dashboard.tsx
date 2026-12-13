@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { Play, Zap } from 'lucide-react'
+import type { Run } from '@shared/types'
 import { useStore } from '../store'
 import { Card } from './common'
 import Continuous from './Continuous'
@@ -16,6 +17,13 @@ export default function Dashboard(): JSX.Element {
   }, [log])
 
   const active = runs.find((r) => r.id === activeRunId)
+  const tasks = new Map<string, Run[]>()
+  for (const run of runs) {
+    const key = run.taskId ?? run.id
+    const attempts = tasks.get(key)
+    if (attempts) attempts.push(run)
+    else tasks.set(key, [run])
+  }
 
   const start = async (): Promise<void> => {
     const err = await runNow()
@@ -27,7 +35,6 @@ export default function Dashboard(): JSX.Element {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-white">Dashboard</h1>
-          <p className="text-sm text-zinc-400">Runs go back to back until the deadline and wait out usage limits</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -39,7 +46,7 @@ export default function Dashboard(): JSX.Element {
           <button
             onClick={start}
             disabled={!!active}
-            title={active ? 'A run is already going' : 'Start one run now, outside continuous mode'}
+            title={active ? 'A run is already going' : 'Start or continue one task'}
             className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:text-zinc-600 disabled:hover:bg-transparent"
           >
             <Play size={15} /> Run once
@@ -57,7 +64,7 @@ export default function Dashboard(): JSX.Element {
             {active && (
               <span className="ml-auto flex items-center gap-1.5 text-xs acc-text">
                 <span className="h-2 w-2 animate-pulse rounded-full acc-dot" />
-                {active.label}
+                {active.agent === 'codex' ? 'Codex' : 'Claude Code'} · {active.label}
               </span>
             )}
           </div>
@@ -79,15 +86,27 @@ export default function Dashboard(): JSX.Element {
 
         <Card className="col-span-2 flex min-h-0 flex-col">
           <div className="border-b border-white/8 px-4 py-3 text-sm font-medium text-white">
-            Recent runs
+            Recent tasks
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
             {runs.length === 0 && (
               <div className="p-4 text-sm text-zinc-600">You haven't run anything yet.</div>
             )}
-            {runs.slice(0, 40).map((r) => (
-              <RunItem key={r.id} run={r} />
-            ))}
+            {[...tasks.entries()].slice(0, 40).map(([id, attempts]) => {
+              const latest = attempts[0]
+              const item = attempts.find((r) => r.item)?.item
+              const finishedBy = latest.status === 'completed' && latest.outcome !== 'stop'
+                ? (latest.agent === 'codex' ? 'Codex' : 'Claude Code') : null
+              return (
+                <section key={id} className="border-b border-white/10">
+                  <div className="flex items-center justify-between gap-2 bg-white/5 px-4 py-2 text-xs">
+                    <span className="truncate font-medium text-zinc-200" title={item ?? latest.label}>{item ?? latest.label}</span>
+                    {finishedBy && <span className="shrink-0 text-emerald-300">Finished by {finishedBy}</span>}
+                  </div>
+                  {attempts.map((run) => <RunItem key={run.id} run={run} />)}
+                </section>
+              )
+            })}
           </div>
         </Card>
       </div>

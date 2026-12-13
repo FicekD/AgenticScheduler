@@ -48,9 +48,9 @@ export default function PromptCard({ draft, update }: CardProps): JSX.Element {
         </div>
         <div className="flex min-h-0 flex-col">
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3">
-            <Markdown>{renderPrompt(draft)}</Markdown>
+            <Markdown>{renderPrompt({ ...draft, ...draft.providerSequence[0] })}</Markdown>
           </div>
-          <p className="mt-2 shrink-0 text-xs text-zinc-500">What the agent receives. The result line at the end is always added.</p>
+          <p className="mt-2 shrink-0 text-xs text-zinc-500">Preview for the preferred provider. Each run adds the provider in use and the result line.</p>
         </div>
       </div>
     </Section>

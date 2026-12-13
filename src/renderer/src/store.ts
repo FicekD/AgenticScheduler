@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Campaign, Config, LogEntry, LogLevel, PreflightResult, Run, RunEvent, ReportFile, UsageSnapshot } from '@shared/types'
+import type { Campaign, Config, LogEntry, LogLevel, PreflightResult, Run, RunEvent, ReportFile, ProviderHealthMap } from '@shared/types'
 
 interface LogLine extends RunEvent {
   id: number
@@ -11,7 +11,7 @@ interface AppState {
   config: Config | null
   campaign: Campaign | null
   preflight: PreflightResult | null
-  usage: UsageSnapshot | null
+  usage: ProviderHealthMap
   reportsDir: string
   runs: Run[]
   reports: ReportFile[]
@@ -24,7 +24,7 @@ interface AppState {
   refreshReports: () => Promise<void>
   refreshCampaign: () => Promise<void>
   checkSetup: () => Promise<void>
-  setUsage: (usage: UsageSnapshot | null) => void
+  setUsage: (usage: ProviderHealthMap) => void
   saveConfig: (cfg: Config) => Promise<void>
   runNow: () => Promise<string | null>
   pushLog: (ev: RunEvent) => void
@@ -38,7 +38,7 @@ export const useStore = create<AppState>((set, get) => ({
   config: null,
   campaign: null,
   preflight: null,
-  usage: null,
+  usage: {},
   reportsDir: '',
   runs: [],
   reports: [],

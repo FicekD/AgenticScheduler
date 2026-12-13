@@ -2,14 +2,16 @@ import { spawn, ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
 import type { Config, PreflightResult, Run, RunEvent, RunEventDetails, RunEventKind, RunStatus } from '../shared/types'
 import { renderPrompt, resumePrompt } from '../shared/prompt'
-import { addRun, getRun, updateRun } from './store'
+import { addRun, getRun, listRuns, updateRun } from './store'
 import { ensurePlanDirectoryIgnored } from './repo'
 import { ensurePlanFile } from './plan'
 import { adapterFor, resolveBin, shellQuote } from './agents'
 import { runPreflight, reportsPath } from './preflight'
 import { branchTips, commitsSince } from './git'
 import { changedReports, decideStatus, parseResult, snapshotReports } from './outcome'
-import { compactSession, planHandoff, saveTranscript, writeHandoffNote } from './handoff'
+import { compactSession, planHandoff, saveTranscript, temporaryHandoff, writeHandoffNote } from './handoff'
+import { selectProvider, taskHistory, unfinished } from './providers'
+import { parseReset, warnProvider } from './usage'
 import { notify as toast, sendToUi } from './ui'
 import { killTree } from './proc'
 import { errText, log } from './log'
@@ -43,21 +45,37 @@ function emit(runId: string, kind: RunEventKind, text: string, details?: RunEven
 
 // Preflight, handoff and launch. Throws PreflightError when the setup is not ready, in which case
 // no run is recorded at all.
-export async function runOrchestrator(cfg: Config, label: string, slotId: string | null): Promise<Run> {
+export async function runOrchestrator(
+  config: Config,
+  label: string,
+  slotId: string | null,
+  options: { manual?: boolean; canStart?: () => boolean } = {}
+): Promise<Run> {
   if (isBusy()) throw new Error('A run is already active.')
   starting = true
+  let temporary: ReturnType<typeof temporaryHandoff> | null = null
   try {
-    ensurePlanFile(cfg)
-    const preflight = await runPreflight(cfg)
+    ensurePlanFile(config)
+    const preflight = await runPreflight(config)
     if (!preflight.ok) throw new PreflightError(preflight)
-    ensurePlanDirectoryIgnored(cfg)
+    ensurePlanDirectoryIgnored(config)
+    const last = listRuns().find((r) => !r.repoPath || r.repoPath === config.repoPath)
+    const previous = last && unfinished(last) ? last : null
+    const cfg = { ...config, ...await selectProvider(config, previous) }
+    if (options.canStart && !options.canStart()) throw new Error('The campaign ended before the next attempt could start.')
 
+    const id = randomUUID()
     const run: Run = {
-      id: randomUUID(),
+      id,
       slotId,
       label,
       repoPath: cfg.repoPath,
       agent: cfg.agent,
+      model: cfg.model,
+      reasoningEffort: cfg.reasoningEffort,
+      providerPath: resolveBin(cfg.agent, cfg),
+      taskId: previous?.taskId ?? previous?.id ?? id,
+      manual: options.manual ?? false,
       startedAt: Date.now(),
       endedAt: null,
       status: 'running',
@@ -78,50 +96,63 @@ export async function runOrchestrator(cfg: Config, label: string, slotId: string
       rateLimit: null
     }
 
-    const plan = planHandoff(cfg)
-    addRun(run)
-    sendToUi('runs:changed')
-
-    let prompt: string
+    let prompt = renderPrompt(cfg)
     let resumeId: string | null = null
-    if (plan?.mode === 'resume' || plan?.mode === 'compact') {
-      resumeId = plan.previous.sessionId!
-      run.handoff = 'resumed'
-      if (plan.mode === 'compact') {
-        emit(run.id, 'status', `compacting session ${resumeId} from "${plan.previous.label}"`)
-        try {
-          await compactSession(cfg, resumeId)
-          run.handoff = 'compacted'
-        } catch (err) {
-          log.warn('runner', 'could not compact the session, resuming it as it is', errText(err))
+    if (previous) {
+      const mode = planHandoff(cfg, previous)
+      const attempts = taskHistory(previous).reverse()
+      if (mode === 'resume' || mode === 'compact') {
+        resumeId = previous.sessionId!
+        run.handoff = 'resumed'
+        if (mode === 'compact') {
+          try {
+            await compactSession(cfg, resumeId)
+            run.handoff = 'compacted'
+          } catch (err) {
+            log.warn('handoff', 'could not compact the session, resuming it as it is', errText(err))
+          }
         }
+        const reason = previous.status === 'limit' ? 'it hit the usage limit' : `the item is unfinished (${previous.status})`
+        prompt = resumePrompt(cfg, reason, attempts)
+      } else {
+        const switching = mode === 'provider-switch'
+        run.handoff = mode
+        const note = await writeHandoffNote(cfg, previous, switching)
+        if (switching) {
+          try {
+            temporary = temporaryHandoff(note)
+          } catch (err) {
+            log.warn('handoff', 'could not write the temporary handoff, passing it in the prompt', errText(err))
+          }
+        }
+        prompt = renderPrompt(cfg, temporary
+          ? `Continue the unfinished task. Read the handoff at ${JSON.stringify(temporary.path)} before making changes. It includes a summary and paths to the saved transcripts.`
+          : note, attempts)
       }
-      const reason = plan.previous.status === 'limit' ? 'it hit the usage limit' : 'it ended with the item unfinished'
-      prompt = resumePrompt(reason)
-      emit(run.id, 'status', `resuming session ${resumeId} from "${plan.previous.label}"`)
-    } else if (plan?.mode === 'note') {
-      emit(run.id, 'status', `writing a handoff note from "${plan.previous.label}" with ${cfg.handoffAgent} (${cfg.handoffModel || 'default model'})`)
-      const note = await writeHandoffNote(cfg, plan.previous)
-      run.handoff = 'note'
-      prompt = renderPrompt(cfg, note)
-      emit(run.id, 'status', `handoff note:\n${note}`)
-    } else {
-      prompt = renderPrompt(cfg)
     }
-    updateRun(run.id, { handoff: run.handoff })
+
 
     const tips = await branchTips(cfg.repoPath).catch((err) => {
       log.warn('runner', 'could not read the branch tips, commits will not be counted', errText(err))
       return null
     })
-    launch(cfg, run, prompt, resumeId, tips)
+    if (options.canStart && !options.canStart()) throw new Error('The campaign ended before the next attempt could start.')
+    run.startedAt = Date.now()
+    addRun(run)
+    sendToUi('runs:changed')
+    if (run.handoff === 'provider-switch') emit(id, 'status', 'continuing the same task after switching providers')
+    else if (resumeId) emit(id, 'status', 'resuming the previous session')
+    else if (run.handoff) emit(id, 'status', 'continuing from a handoff note')
+    launch(cfg, run, prompt, resumeId, tips, temporary?.cleanup)
+    temporary = null
     return run
   } finally {
+    temporary?.cleanup()
     starting = false
   }
 }
 
-function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, tips: string[] | null): void {
+function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, tips: string[] | null, cleanup?: () => void): void {
   const agent = adapterFor(cfg.agent)
   const transcript: string[] = []
   let failText = ''
@@ -130,10 +161,8 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
     if (kind === 'error' || kind === 'stderr') failText = (failText + '\n' + text).slice(-4000)
     if (kind === 'error') log.error('agent', text)
     else if (kind === 'stderr') log.debug('agent', text)
-    if (kind !== 'stderr' && kind !== 'tool-result') {
-      const preview = details?.detail?.replace(/\s+/g, ' ').slice(0, 120)
-      transcript.push(`[${new Date().toISOString().slice(11, 19)}] ${kind}: ${text}${preview ? ` (${preview})` : ''}`)
-    }
+    if (kind === 'tool') run.didWork = true
+    transcript.push(`[${new Date().toISOString().slice(11, 19)}] ${kind}: ${text}${details?.detail ? `\n${details.detail}` : ''}`)
     emit(run.id, kind, text, details)
   }
   const parseLine = agent.createParser(run, emitEvent)
@@ -158,8 +187,8 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
   active.set(run.id, child)
 
   emitEvent('status', `launching ${agent.label} (${cfg.model}) in ${cfg.repoPath}`)
-  child.stdin.write(prompt)
-  child.stdin.end()
+  child.stdin.on('error', (err) => emitEvent('stderr', err.message))
+  child.stdin.end(prompt)
 
   let buf = ''
   child.stdout.setEncoding('utf-8')
@@ -194,13 +223,21 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
         })
       : []
     active.delete(run.id)
-    saveTranscript(run.id, transcript)
+    cleanup?.()
+    saveTranscript(run, transcript)
 
     const { outcome, item } = parseResult(run.summary)
     const limitHit =
       run.rateLimit?.status === 'rejected' ||
-      /usage limit|rate limit|limit reached|hit your limit|resets? (at )?\d/i.test(failText)
-    const status: RunStatus = decideStatus({
+      /usage[ _-]limit|rate[ _-]limit|limit reached|hit your limit|resets? (at )?\d|insufficient[_ ]quota|\b429\b/i.test(failText)
+    if (limitHit && run.rateLimit?.status !== 'rejected') {
+      run.rateLimit = {
+        fiveHour: null, sevenDay: null, ...run.rateLimit, status: 'rejected',
+        type: /(?:this|selected|specific) model|model-specific/i.test(failText) ? 'model' : null,
+        resetsAt: parseReset(failText)
+      }
+    }
+    let status: RunStatus = decideStatus({
       cancelled: getRun(run.id)?.status === 'cancelled',
       outcome,
       limitHit,
@@ -208,6 +245,18 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
       commits: commitSubjects.length,
       exitCode: code
     })
+    if (status === 'partial' && code !== 0 && outcome !== 'partial') status = 'error'
+    let providerFailure: Run['providerFailure'] = null
+    if (status === 'error') {
+      if (/not logged in|please (?:run \/login|(?:log|sign) in)|invalid (?:api key|auth)|authentication[_ ]failed|\b401\s+unauthorized/i.test(failText)) {
+        providerFailure = 'login'
+      } else if (/could not launch|not recognized as an internal|command not found|: not found/i.test(failText)) {
+        providerFailure = 'cli'
+      } else if (/model.*(?:not (?:supported|available|found)|does not exist)|(?:invalid|unknown) (?:model|reasoning effort)|model_not_found/i.test(failText)) {
+        providerFailure = 'entry'
+      }
+    }
+    if (providerFailure === 'login' || providerFailure === 'cli') warnProvider(cfg, cfg.agent, providerFailure)
 
     const updated = updateRun(run.id, {
       endedAt: Date.now(),
@@ -219,11 +268,13 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
       changedReports: changed,
       outcome,
       item,
+      didWork: run.didWork ?? false,
+      providerFailure,
       commits: tips ? commitSubjects.length : null,
       commitSubjects,
       costUsd: run.costUsd,
       numTurns: run.numTurns,
-      error: status === 'error' ? failText.trim().slice(-400) || null : null,
+      error: status === 'error' || status === 'limit' ? failText.trim().slice(-400) || null : null,
       summary: run.summary,
       rateLimit: run.rateLimit
     })
@@ -279,7 +330,7 @@ const TITLES: Partial<Record<RunStatus, string>> = {
   completed: 'Item completed',
   blocked: 'Item waits on you',
   partial: 'Work committed, item unfinished',
-  limit: 'Usage limit, will resume',
+  limit: 'Usage limit reached',
   'no-progress': 'Run made no progress',
   error: 'Run errored',
   cancelled: 'Run cancelled'

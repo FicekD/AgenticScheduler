@@ -8,14 +8,13 @@ export const claude: AgentAdapter = {
   args: (cfg, resumeId) => {
     const args = [
       '-p',
-      '--model',
-      cfg.model,
       '--permission-mode',
       'bypassPermissions',
       '--output-format',
       'stream-json',
       '--verbose'
     ]
+    if (cfg.model) args.push('--model', cfg.model)
     if (resumeId) args.push('--resume', resumeId)
     if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort)
     if (cfg.maxBudgetUsd && cfg.maxBudgetUsd > 0) {

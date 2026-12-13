@@ -37,7 +37,7 @@ export default function App(): JSX.Element {
     const offLog = window.api.onLogEntry(pushAppLog)
     const offCampaign = window.api.onCampaignChanged(() => void refreshCampaign())
     const offConfig = window.api.onConfigChanged(() => void refreshAll())
-    const offUsage = window.api.onUsageChanged(setUsage)
+    const offUsage = window.api.onUsageChanged(() => void window.api.getUsage().then(setUsage))
     const tick = setInterval(() => void refreshRuns(), 30_000)
 
     // A crash in the UI is exactly what the Logs tab exists for.
