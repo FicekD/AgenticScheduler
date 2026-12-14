@@ -11,7 +11,7 @@ import { listRuns } from './store'
 import { activeRunId, cancelRun, isBusy, PreflightError, runOrchestrator } from './runner'
 import { lastPreflight, reportsPath, runPreflight } from './preflight'
 import { nextOccurrence } from './scheduler'
-import { getCampaign, startCampaign, stopCampaign } from './campaign'
+import { getCampaign, setStopAfterTask, startCampaign, terminateCampaign } from './campaign'
 import { listReports, readPlan, readReport, writePlan } from './plan'
 import { getUsage, refreshUsage } from './usage'
 import { detectAgents } from './agents'
@@ -208,7 +208,14 @@ function buildServer(deps: McpDeps): McpServer {
     }
   )
 
-  mcp.registerTool('stop_campaign', { description: 'Stop continuous mode.' }, async () => json(stopCampaign('stopped through MCP', true)))
+  mcp.registerTool(
+    'stop_campaign',
+    {
+      description: 'Stop continuous mode. By default this also cancels the run in progress. With afterTask, the campaign ends once the current or next task is closed; afterTask false withdraws that request.',
+      inputSchema: { afterTask: z.boolean().optional() }
+    },
+    async ({ afterTask }) => json(afterTask === undefined ? terminateCampaign('stopped through MCP') : setStopAfterTask(afterTask))
+  )
 
   mcp.registerTool(
     'run_preflight',

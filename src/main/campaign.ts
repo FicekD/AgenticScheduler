@@ -2,7 +2,7 @@ import { app, powerSaveBlocker } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { Campaign, Config, Run } from '../shared/types'
-import { isBusy, onRunFinished, PreflightError, runOrchestrator } from './runner'
+import { activeRunId, cancelRun, isBusy, onRunFinished, PreflightError, runOrchestrator } from './runner'
 import { runPreflight } from './preflight'
 import { notify, sendToUi } from './ui'
 import { errText, log } from './log'
@@ -58,10 +58,26 @@ export function stopCampaign(reason: string, byUser = false): Campaign | null {
   holdAwake(false)
   if (!state) return null
   const wasActive = state.active
-  state = { ...state, active: false, nextAt: null, waitingReason: null, stopReason: reason }
+  state = { ...state, active: false, nextAt: null, waitingReason: null, stopAfterTask: false, stopReason: reason }
   log.info('campaign', `stopped: ${reason}`, `${state.runs} task(s)`)
   persist()
   if (wasActive && !byUser) notify('Continuous mode stopped', `After ${state.runs} task(s): ${reason}`)
+  return state
+}
+
+// Stopping from the app or MCP also ends the run in progress.
+export function terminateCampaign(reason: string): Campaign | null {
+  const result = stopCampaign(reason, true)
+  const runId = activeRunId()
+  if (runId) cancelRun(runId)
+  return result
+}
+
+export function setStopAfterTask(on: boolean): Campaign | null {
+  if (!state?.active) return state
+  state = { ...state, stopAfterTask: on }
+  log.info('campaign', on ? 'will stop after the current task' : 'will keep going after the current task')
+  persist()
   return state
 }
 
@@ -194,6 +210,10 @@ async function afterRun(run: Run): Promise<void> {
 
   const finishedTask = !run.manual && (run.status === 'completed' || run.status === 'blocked')
   state = { ...state, failures: 0, runs: state.runs + Number(finishedTask) }
+  if (finishedTask && state.stopAfterTask) {
+    stopCampaign('it was asked to stop after the task', true)
+    return
+  }
   schedule(now + NEXT_RUN_DELAY)
 }
 
@@ -211,6 +231,7 @@ export function startCampaign(until: number, maxRuns: number | null = null): Cam
     failures: 0,
     preflightFailures: 0,
     runs: 0,
+    stopAfterTask: false,
     stopReason: null
   }
   holdAwake(true)
@@ -236,7 +257,7 @@ export function initCampaign(config: () => Config): void {
   onRunFinished((run) => void afterRun(run))
   if (!existsSync(statePath())) return
   try {
-    state = { maxRuns: null, preflightFailures: 0, ...JSON.parse(readFileSync(statePath(), 'utf-8')) }
+    state = { maxRuns: null, preflightFailures: 0, stopAfterTask: false, ...JSON.parse(readFileSync(statePath(), 'utf-8')) }
   } catch (err) {
     log.warn('campaign', 'campaign.json is unreadable, ignoring it', errText(err))
     return

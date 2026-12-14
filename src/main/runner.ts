@@ -274,7 +274,7 @@ function launch(cfg: Config, run: Run, prompt: string, resumeId: string | null, 
       commitSubjects,
       costUsd: run.costUsd,
       numTurns: run.numTurns,
-      error: status === 'error' || status === 'limit' ? failText.trim().slice(-400) || null : null,
+      error: status === 'error' ? failText.trim().slice(-400) || null : null,
       summary: run.summary,
       rateLimit: run.rateLimit
     })

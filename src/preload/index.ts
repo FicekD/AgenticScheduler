@@ -28,6 +28,7 @@ const api: Api = {
   getCampaign: (): Promise<Campaign | null> => ipcRenderer.invoke('campaign:get'),
   startCampaign: (until: number): Promise<Campaign> => ipcRenderer.invoke('campaign:start', until),
   stopCampaign: (): Promise<Campaign | null> => ipcRenderer.invoke('campaign:stop'),
+  stopCampaignAfterTask: (on: boolean): Promise<Campaign | null> => ipcRenderer.invoke('campaign:stopAfterTask', on),
   onCampaignChanged: (cb: () => void): (() => void) => {
     const h = (): void => cb()
     ipcRenderer.on('campaign:changed', h)

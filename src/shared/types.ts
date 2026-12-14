@@ -142,6 +142,7 @@ export interface Campaign {
   failures: number // consecutive runs that errored or made no progress
   preflightFailures: number // consecutive failed preflight commands
   runs: number
+  stopAfterTask: boolean // ends the campaign once the current or next task is closed
   stopReason: string | null
 }
 

@@ -30,6 +30,7 @@ export interface Api {
   getCampaign(): Promise<Campaign | null>
   startCampaign(until: number): Promise<Campaign>
   stopCampaign(): Promise<Campaign | null>
+  stopCampaignAfterTask(on: boolean): Promise<Campaign | null>
   onCampaignChanged(cb: () => void): () => void
   onConfigChanged(cb: () => void): () => void
 

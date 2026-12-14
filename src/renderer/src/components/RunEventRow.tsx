@@ -24,9 +24,11 @@ export default function RunEventRow({ event }: { event: RunEvent }): JSX.Element
   const codeBlock = Boolean(detail) || (expandable && kind === 'stderr')
 
   return (
-    <div className="grid grid-cols-[8ch_9ch_minmax(0,1fr)] items-baseline gap-x-2 py-1">
-      <span className="text-zinc-500">{new Date(ts).toLocaleTimeString(undefined, { hour12: false })}</span>
-      <span className={cx('uppercase', KIND_COLOR[kind])}>{kind === 'tool-result' ? 'tool' : kind}</span>
+    <div className="grid grid-cols-[8ch_minmax(0,1fr)] items-start gap-x-3 py-1">
+      <div className="flex flex-col">
+        <span className="text-zinc-500">{new Date(ts).toLocaleTimeString(undefined, { hour12: false })}</span>
+        <span className={cx('text-[10px] uppercase', KIND_COLOR[kind])}>{kind === 'tool-result' ? 'tool' : kind}</span>
+      </div>
       <div className="min-w-0">
         {(detail || result) && (
           <div className="flex flex-wrap items-baseline gap-x-2">

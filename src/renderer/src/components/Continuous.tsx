@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Infinity as Loop, Square } from 'lucide-react'
+import { Infinity as Loop, SkipForward, Square } from 'lucide-react'
 import type { DailyWindow } from '@shared/types'
 import { useStore } from '../store'
 import { Card, fmtCountdown, fmtTime } from './common'
@@ -51,6 +51,11 @@ export default function Continuous(): JSX.Element {
     void refreshCampaign()
   }
 
+  const toggleStopAfterTask = async (): Promise<void> => {
+    await window.api.stopCampaignAfterTask(!campaign?.stopAfterTask)
+    void refreshCampaign()
+  }
+
   const daily = config?.daily
   const setDaily = (patch: Partial<DailyWindow>): void => {
     if (config && daily) void saveConfig({ ...config, daily: { ...daily, ...patch } })
@@ -70,13 +75,22 @@ export default function Continuous(): JSX.Element {
                 {`, ${campaign.runs}${campaign.maxRuns ? ` of ${campaign.maxRuns}` : ''} tasks closed`}
                 {campaign.failures > 0 && `, ${campaign.failures} without progress in a row`}
                 {campaign.preflightFailures > 0 && `, preflight failed ${campaign.preflightFailures} time(s)`}
+                {campaign.stopAfterTask && ', stopping once this task is closed'}
               </div>
             </div>
             <button
-              onClick={stop}
-              className="ml-auto flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/5"
+              onClick={toggleStopAfterTask}
+              title={campaign.stopAfterTask ? 'Keep working after this task' : 'Let the current task finish, then stop'}
+              className={`ml-auto flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm hover:bg-white/5 ${campaign.stopAfterTask ? 'acc-text border-current' : 'border-white/10 text-zinc-300'}`}
             >
-              <Square size={14} /> Stop
+              <SkipForward size={14} /> {campaign.stopAfterTask ? 'Keep going' : 'Stop after task'}
+            </button>
+            <button
+              onClick={stop}
+              title="Stop now and end the run in progress"
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-rose-300 hover:bg-rose-500/10"
+            >
+              <Square size={14} /> Stop now
             </button>
           </>
         ) : (

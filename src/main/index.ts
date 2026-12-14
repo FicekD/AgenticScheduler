@@ -5,7 +5,7 @@ import type { Config, ConfigPatch, LogLevel } from '../shared/types'
 import { loadConfig, mergeConfig, saveConfig } from './config'
 import { listRuns, updateRun } from './store'
 import { runOrchestrator, cancelRun, isBusy, onRunFinished, PreflightError } from './runner'
-import { getCampaign, initCampaign, recheckCampaignProviders, startCampaign, stopCampaign } from './campaign'
+import { getCampaign, initCampaign, recheckCampaignProviders, setStopAfterTask, startCampaign, terminateCampaign } from './campaign'
 import { lastPreflight, reportsPath, runPreflight } from './preflight'
 import { startMcp, mcpInfo } from './mcp'
 import { ensurePlanFile, listReports, readPlan, readReport, writePlan } from './plan'
@@ -238,7 +238,8 @@ function registerIpc(): void {
   ipcMain.handle('config:save', (_e, next: Config) => applyConfig(next))
   ipcMain.handle('campaign:get', () => getCampaign())
   ipcMain.handle('campaign:start', (_e, until: number) => startCampaign(until))
-  ipcMain.handle('campaign:stop', () => stopCampaign('stopped from the app', true))
+  ipcMain.handle('campaign:stop', () => terminateCampaign('stopped from the app'))
+  ipcMain.handle('campaign:stopAfterTask', (_e, on: boolean) => setStopAfterTask(on))
   ipcMain.handle('preflight:last', () => ({ result: lastPreflight(), reportsDir: reportsPath(config) }))
   ipcMain.handle('preflight:run', () => runPreflight(config))
   ipcMain.handle('config:pickRepo', async () => {
