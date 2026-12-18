@@ -1,0 +1,21 @@
+appId: com.agenticscheduler.app
+productName: Agentic Scheduler
+artifactName: AgenticScheduler-Setup-${version}-${arch}.${ext}
+
+directories:
+  buildResources: resources
+
+files:
+  - out/**/*
+  - resources/icon.ico
+  - resources/icon.png
+  - LICENSE
+
+win:
+  icon: resources/icon.ico
+
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: false
+  differentialPackage: false

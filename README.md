@@ -21,6 +21,12 @@ All progress lives in the target repository as branches and commits. The app kee
 
 ## Running the application
 
+On Windows x64, run the setup EXE and open **Agentic Scheduler** from the Start menu. The installer includes Electron. To run tasks, install Git and sign in to at least one supported agent CLI (Claude Code or Codex).
+
+To build the installer on Windows, run `npm ci` and `npm run dist:win`. The setup EXE is written to `dist/`.
+
+To run from source, use these commands.
+
 ```bash
 npm install
 npm run dev       # development with hot reload

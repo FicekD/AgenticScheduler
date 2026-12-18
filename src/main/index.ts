@@ -284,6 +284,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function start(): void {
+  if (process.platform === 'win32' && app.isPackaged) {
+    app.setAppUserModelId('com.agenticscheduler.app')
+  }
   checkBuild()
   config = loadConfig()
   ensurePlanFile(config)
